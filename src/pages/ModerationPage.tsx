@@ -1,0 +1,906 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Check,
+  Database,
+  ExternalLink,
+  Globe2,
+  Loader2,
+  Search,
+  ShieldCheck,
+  Tags,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { MotionPage } from '../components/MotionPage';
+import { EmptyState } from '../components/EmptyState';
+import { StatusBadge } from '../components/Badges';
+import { BackfillPanel } from '../components/BackfillPanel';
+import { WorldRatingCsvPanel } from '../components/WorldRatingCsvPanel';
+import { FullBackfillPanel } from '../components/FullBackfillPanel';
+import { CatalogCleanupCard } from '../components/CatalogCleanupCard';
+import { SectionHeader } from '../components/SectionHeader';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import {
+  approveExternalDiscussion,
+  approveSuggestion,
+  clearSeededTitleStats,
+  deleteExternalDiscussion,
+  listAllRemainingTitles,
+  listPendingExternalDiscussions,
+  listPendingSuggestions,
+  rejectSuggestion,
+  seedExampleRichMetadata,
+  seedTitleActivityStats,
+  updateTitleWorldRating,
+} from '../lib/data';
+import { extractFriendlyError } from '../lib/firebase';
+import {
+  ADMIN_EMAIL,
+  type ExternalDiscussionRecord,
+  type TitleRecord,
+  type TitleSuggestionRecord,
+} from '../types/readspace';
+
+export function ModerationPage() {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+
+  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+
+  const [tab, setTab] = useState<'queue' | 'world' | 'backfill'>('queue');
+  const [suggestions, setSuggestions] = useState<TitleSuggestionRecord[]>([]);
+  const [pendingExternal, setPendingExternal] = useState<ExternalDiscussionRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // World Rating editor state
+  const [worldMode, setWorldMode] = useState<'scores' | 'full'>('scores');
+  const [worldTitles, setWorldTitles] = useState<TitleRecord[]>([]);
+  const [worldLoaded, setWorldLoaded] = useState(false);
+  const [worldLoading, setWorldLoading] = useState(false);
+  const [worldQuery, setWorldQuery] = useState('');
+  const [worldDrafts, setWorldDrafts] = useState<Record<string, { score: string; source: string }>>({});
+  const [worldSavingId, setWorldSavingId] = useState<string | null>(null);
+
+  // Debug Seed activity & example rich data state
+  const [seeding, setSeeding] = useState(false);
+  const [seedingExamples, setSeedingExamples] = useState(false);
+  const [clearingSeed, setClearingSeed] = useState(false);
+  const [seedMessage, setSeedMessage] = useState<string | null>(null);
+
+  const fetchQueue = useCallback(async () => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [pending, extNotes] = await Promise.all([
+        listPendingSuggestions(),
+        listPendingExternalDiscussions(),
+      ]);
+      setSuggestions(pending);
+      setPendingExternal(extNotes);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not load moderation queue.'), 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin, showToast]);
+
+  useEffect(() => {
+    void fetchQueue();
+  }, [fetchQueue]);
+
+  const loadWorldTitles = useCallback(async () => {
+    if (!isAdmin || worldLoaded || worldLoading) return;
+    setWorldLoading(true);
+    try {
+      const { items } = await listAllRemainingTitles(null, 250);
+      setWorldTitles(items);
+      const drafts: Record<string, { score: string; source: string }> = {};
+      for (const item of items) {
+        drafts[item.id] = {
+          score: item.world_rating !== null ? String(item.world_rating) : '',
+          source: item.world_rating_source ?? 'MAL',
+        };
+      }
+      setWorldDrafts(drafts);
+      setWorldLoaded(true);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not load titles for World Ratings.'), 'error');
+    } finally {
+      setWorldLoading(false);
+    }
+  }, [isAdmin, worldLoaded, worldLoading, showToast]);
+
+  useEffect(() => {
+    if (tab === 'world' && !worldLoaded && !worldLoading) {
+      void loadWorldTitles();
+    }
+  }, [tab, worldLoaded, worldLoading, loadWorldTitles]);
+
+  const handleApprove = async (item: TitleSuggestionRecord) => {
+    if (!user) return;
+    setBusyId(item.id);
+    try {
+      await approveSuggestion(item, user.uid);
+      setSuggestions((prev) => prev.filter((s) => s.id !== item.id));
+      showToast(`Approved suggestion for "${item.title_name}".`);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not approve suggestion.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReject = async (item: TitleSuggestionRecord) => {
+    if (!user) return;
+    setBusyId(item.id);
+    try {
+      await rejectSuggestion(item.id, user.uid);
+      setSuggestions((prev) => prev.filter((s) => s.id !== item.id));
+      showToast('Suggestion rejected.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not reject suggestion.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApproveExternal = async (note: ExternalDiscussionRecord) => {
+    setBusyId(note.id);
+    try {
+      await approveExternalDiscussion(note.id);
+      setPendingExternal((prev) => prev.filter((n) => n.id !== note.id));
+      showToast('Approved external discussion note.');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not approve note.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteExternal = async (note: ExternalDiscussionRecord) => {
+    setBusyId(note.id);
+    try {
+      await deleteExternalDiscussion(note.id);
+      setPendingExternal((prev) => prev.filter((n) => n.id !== note.id));
+      showToast('External discussion note deleted.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not delete note.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleWorldSave = async (title: TitleRecord) => {
+    const draft = worldDrafts[title.id] ?? { score: '', source: 'MAL' };
+    const trimmedScore = draft.score.trim();
+    const parsed = trimmedScore === '' ? null : Number(trimmedScore);
+    if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0 || parsed > 10)) {
+      showToast('Enter a World rating between 0 and 10.', 'error');
+      return;
+    }
+    const cleanSource = parsed === null ? null : draft.source.trim() || 'External';
+
+    setWorldSavingId(title.id);
+    try {
+      await updateTitleWorldRating(title.id, parsed, cleanSource);
+      const rounded = parsed === null ? null : Math.round(parsed * 10) / 10;
+      setWorldTitles((prev) =>
+        prev.map((t) =>
+          t.id === title.id
+            ? { ...t, world_rating: rounded, world_rating_source: cleanSource }
+            : t,
+        ),
+      );
+      setWorldDrafts((prev) => ({
+        ...prev,
+        [title.id]: {
+          score: rounded !== null ? String(rounded) : '',
+          source: cleanSource ?? 'MAL',
+        },
+      }));
+      showToast(
+        rounded !== null
+          ? `Saved World rating ${rounded.toFixed(1)} (${cleanSource}) for "${title.title}".`
+          : `Cleared World rating for "${title.title}".`,
+      );
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not save World rating.'), 'error');
+    } finally {
+      setWorldSavingId(null);
+    }
+  };
+
+  const handleWorldClear = async (title: TitleRecord) => {
+    setWorldSavingId(title.id);
+    try {
+      await updateTitleWorldRating(title.id, null, null);
+      setWorldTitles((prev) =>
+        prev.map((t) =>
+          t.id === title.id ? { ...t, world_rating: null, world_rating_source: null } : t,
+        ),
+      );
+      setWorldDrafts((prev) => ({
+        ...prev,
+        [title.id]: { score: '', source: 'MAL' },
+      }));
+      showToast(`Cleared World rating for "${title.title}".`, 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not clear World rating.'), 'error');
+    } finally {
+      setWorldSavingId(null);
+    }
+  };
+
+  const handleSeedActivity = async () => {
+    setSeeding(true);
+    setSeedMessage(null);
+    try {
+      const { items } = await listAllRemainingTitles(null, 250);
+      if (items.length === 0) {
+        showToast('Import titles first before seeding shelf activity.', 'info');
+        return;
+      }
+      const res = await seedTitleActivityStats(items);
+      const msg = `Seeded activity on ${res.seededCount} distinct titles (${res.popularCount} Popular, ${res.trendingCount} Trending, ${res.gemsCount} Hidden Gems). Open Browse to see differentiated shelves.`;
+      setSeedMessage(msg);
+      showToast(`Seeded activity on ${res.seededCount} titles.`);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not seed activity.'), 'error');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleSeedExamples = async () => {
+    setSeedingExamples(true);
+    setSeedMessage(null);
+    try {
+      const { items } = await listAllRemainingTitles(null, 500);
+      if (items.length === 0) {
+        showToast('Import titles first before adding example links.', 'info');
+        return;
+      }
+      const res = await seedExampleRichMetadata(items);
+      const msg =
+        res.updatedTitles > 0
+          ? `Added example links & characters to ${res.updatedTitles} title${res.updatedTitles === 1 ? '' : 's'}: ${res.matchedNames.join(', ')}.`
+          : res.skippedCount > 0
+            ? `Matching popular titles already have those example links & characters (${res.skippedCount} checked).`
+            : 'No matching popular titles (One Piece, Solo Leveling, Frieren, Omniscient Reader, Berserk, Tower of God, The Hero\'s Savior) were found in the catalog.';
+      setSeedMessage(msg);
+      showToast(
+        res.updatedTitles > 0
+          ? `Updated ${res.updatedTitles} title${res.updatedTitles === 1 ? '' : 's'}.`
+          : 'No new example entries needed.',
+        res.updatedTitles > 0 ? 'success' : 'info',
+      );
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not seed example metadata.'), 'error');
+    } finally {
+      setSeedingExamples(false);
+    }
+  };
+
+  const handleClearSeeded = async () => {
+    setClearingSeed(true);
+    setSeedMessage(null);
+    try {
+      const removed = await clearSeededTitleStats();
+      const msg = `Removed ${removed} seeded activity record${removed === 1 ? '' : 's'}.`;
+      setSeedMessage(msg);
+      showToast(msg, 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not clear seeded activity.'), 'error');
+    } finally {
+      setClearingSeed(false);
+    }
+  };
+
+  if (!isAdmin) {
+    return (
+      <MotionPage className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <EmptyState
+          icon={ShieldCheck}
+          title="Moderator access required"
+          description="Only the verified catalog moderator account can review suggestions, clean up genres, and seed test activity."
+          actions={
+            <Link
+              to="/browse"
+              className="px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors"
+            >
+              Back to Browse
+            </Link>
+          }
+        />
+      </MotionPage>
+    );
+  }
+
+  return (
+    <MotionPage className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F7]">
+            Moderation
+          </h1>
+          <p className="text-sm text-[#9CA3AF] mt-1 tabular-nums">
+            {loading
+              ? 'Loading pending items...'
+              : `${suggestions.length + pendingExternal.length} pending`}
+          </p>
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl glass-surface w-fit">
+          <button
+            type="button"
+            onClick={() => setTab('queue')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              tab === 'queue'
+                ? 'bg-[#7C3AED] text-white'
+                : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            Queue ({suggestions.length + pendingExternal.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('world')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              tab === 'world'
+                ? 'bg-[#7C3AED] text-white'
+                : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+            }`}
+          >
+            <Globe2 className="w-3.5 h-3.5" />
+            World Ratings
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('backfill')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              tab === 'backfill'
+                ? 'bg-[#7C3AED] text-white'
+                : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+            }`}
+          >
+            <Tags className="w-3.5 h-3.5" />
+            Backfill &amp; Cleanup
+          </button>
+        </div>
+      </div>
+
+      {/* Testing Debug Card: Seed / Clear Shelf Activity */}
+      <section className="rounded-2xl glass-surface p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#A78BFA]" />
+              Discovery Shelf Test Data
+            </h2>
+            <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
+              Creates sample aggregate reader counts across 24 distinct titles so Popular
+              All-Time, Trending Now, and Hidden Gems can be tested independently. Remove
+              anytime.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={seeding || seedingExamples || clearingSeed}
+              onClick={() => void handleSeedActivity()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {seeding ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Database className="w-3.5 h-3.5" />
+              )}
+              {seeding ? 'Seeding...' : 'Seed activity'}
+            </button>
+            <button
+              type="button"
+              disabled={seeding || seedingExamples || clearingSeed}
+              onClick={() => void handleSeedExamples()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {seedingExamples && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {seedingExamples ? 'Adding...' : 'Seed example links & characters'}
+            </button>
+            <button
+              type="button"
+              disabled={seeding || seedingExamples || clearingSeed}
+              onClick={() => void handleClearSeeded()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear seeded
+            </button>
+          </div>
+        </div>
+        {seedMessage && (
+          <p className="text-xs text-[#4ADE80] pt-1">{seedMessage}</p>
+        )}
+      </section>
+
+      {tab === 'backfill' ? (
+        <div className="space-y-8">
+          <CatalogCleanupCard
+            onDone={() => {
+              setWorldLoaded(false);
+            }}
+          />
+          <BackfillPanel />
+        </div>
+      ) : tab === 'world' ? (
+        <div className="space-y-8">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl glass-surface w-fit">
+            <button
+              type="button"
+              onClick={() => setWorldMode('scores')}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                worldMode === 'scores'
+                  ? 'bg-[#7C3AED] text-white'
+                  : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+              }`}
+            >
+              World Ratings Only CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorldMode('full')}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                worldMode === 'full'
+                  ? 'bg-[#7C3AED] text-white'
+                  : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+              }`}
+            >
+              Full Title + World Rating Backfill
+            </button>
+          </div>
+
+          {worldMode === 'full' ? (
+            <FullBackfillPanel
+              externalCatalog={worldLoaded ? worldTitles : undefined}
+              loadingExternalCatalog={worldLoading}
+              onComplete={() => {
+                setWorldLoaded(false);
+                void loadWorldTitles();
+              }}
+            />
+          ) : (
+            <WorldRatingCsvPanel
+              titles={worldTitles}
+              loadingTitles={worldLoading}
+              onApplied={(updates) => {
+                const map = new Map(updates.map((u) => [u.titleId, u]));
+                setWorldTitles((prev) =>
+                  prev.map((t) => {
+                    const hit = map.get(t.id);
+                    return hit
+                      ? {
+                          ...t,
+                          world_rating: hit.world_rating,
+                          world_rating_source: hit.world_rating_source,
+                        }
+                      : t;
+                  }),
+                );
+                setWorldDrafts((prev) => {
+                  const next = { ...prev };
+                  for (const u of updates) {
+                    next[u.titleId] = {
+                      score: String(u.world_rating),
+                      source: u.world_rating_source,
+                    };
+                  }
+                  return next;
+                });
+              }}
+            />
+          )}
+
+          <section className="space-y-4">
+            <SectionHeader
+              title="World / External Ratings"
+              subtitle="Manually enter external scores (e.g. MAL, AniList). Kept strictly separate from ReadSpace community ratings."
+            />
+
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={worldQuery}
+              onChange={(e) => setWorldQuery(e.target.value)}
+              placeholder="Search catalog by title or author..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-xl outline-none transition-colors"
+            />
+          </div>
+
+          {worldLoading ? (
+            <div className="space-y-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div key={idx} className="h-20 rounded-2xl glass-surface animate-pulse" />
+              ))}
+            </div>
+          ) : (() => {
+            const needle = worldQuery.trim().toLowerCase();
+            const matches = worldTitles
+              .filter((t) => {
+                if (!needle) return true;
+                return (
+                  t.title_lower.includes(needle) ||
+                  (t.author_lower ?? '').includes(needle)
+                );
+              })
+              .sort((a, b) => {
+                const aHas = a.world_rating !== null ? 0 : 1;
+                const bHas = b.world_rating !== null ? 0 : 1;
+                if (aHas !== bHas) return aHas - bHas;
+                return a.title.localeCompare(b.title);
+              });
+            const visible = matches.slice(0, 25);
+
+            if (visible.length === 0) {
+              return (
+                <EmptyState
+                  icon={Globe2}
+                  title="No matching titles"
+                  description="Try a different search query to find a title and set its external World rating."
+                />
+              );
+            }
+
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-[#9CA3AF] tabular-nums">
+                  Showing {visible.length} of {matches.length} title{matches.length === 1 ? '' : 's'}
+                  {matches.length > 25 ? ' — narrow search to find others' : ''}
+                </p>
+                {visible.map((title) => {
+                  const draft = worldDrafts[title.id] ?? {
+                    score: title.world_rating !== null ? String(title.world_rating) : '',
+                    source: title.world_rating_source ?? 'MAL',
+                  };
+                  const saving = worldSavingId === title.id;
+                  return (
+                    <article
+                      key={title.id}
+                      className="rounded-2xl glass-surface p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <Link
+                          to={`/titles/${title.id}`}
+                          className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate block"
+                        >
+                          {title.title}
+                        </Link>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9CA3AF]">
+                          {title.author && <span>{title.author}</span>}
+                          <span className="tabular-nums text-[#E5E7EB]">
+                            World:{' '}
+                            {title.world_rating !== null
+                              ? `${title.world_rating.toFixed(1)} (${title.world_rating_source || 'External'})`
+                              : '—'}
+                          </span>
+                          <span className="tabular-nums text-[#A78BFA]">
+                            ReadSpace:{' '}
+                            {title.readspace_rating_count > 0
+                              ? `${title.readspace_rating_avg.toFixed(1)} (${title.readspace_rating_count})`
+                              : 'No ratings'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <input
+                          type="number"
+                          min="0"
+                          max="10"
+                          step="0.1"
+                          value={draft.score}
+                          onChange={(e) =>
+                            setWorldDrafts((prev) => ({
+                              ...prev,
+                              [title.id]: { ...draft, score: e.target.value },
+                            }))
+                          }
+                          placeholder="0-10"
+                          aria-label={`World rating for ${title.title}`}
+                          className="w-20 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none tabular-nums"
+                        />
+                        <input
+                          type="text"
+                          value={draft.source}
+                          onChange={(e) =>
+                            setWorldDrafts((prev) => ({
+                              ...prev,
+                              [title.id]: { ...draft, source: e.target.value },
+                            }))
+                          }
+                          placeholder="MAL"
+                          aria-label={`World rating source for ${title.title}`}
+                          className="w-28 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleWorldSave(title)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          {saving ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          Save
+                        </button>
+                        {title.world_rating !== null && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleWorldClear(title)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            );
+          })()}
+          </section>
+        </div>
+      ) : (
+        <div className="space-y-10">
+          <section className="space-y-4">
+            <SectionHeader
+              title="Pending Suggestions"
+              subtitle="Approve reading links, genre fixes, characters, status updates, or proposed synopsis edits"
+            />
+
+            {loading ? (
+              <div className="space-y-3">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="h-28 rounded-2xl glass-surface animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : suggestions.length === 0 ? (
+              <EmptyState
+                icon={ShieldCheck}
+                title="All caught up"
+                description="There are no pending links, genre fixes, status updates, or description edits awaiting review."
+              />
+            ) : (
+              <div className="space-y-4">
+                {suggestions.map((item) => {
+                  const busy = busyId === item.id;
+                  const badgeText =
+                    item.kind === 'where_to_read'
+                      ? 'Reading Link'
+                      : item.kind === 'description_update'
+                        ? 'Description Edit'
+                        : item.kind === 'character_suggestion'
+                          ? 'Character'
+                          : item.kind === 'genres'
+                            ? 'Genre Fix'
+                            : 'Status Update';
+
+                  return (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/titles/${item.title_id}`}
+                            className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate"
+                          >
+                            {item.title_name}
+                          </Link>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-[#1F1B33] border border-[#7C3AED]/25 text-[#C4B5FD]">
+                            {badgeText}
+                          </span>
+                        </div>
+
+                        {item.kind === 'where_to_read' && item.url ? (
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#9CA3AF]">
+                            <span className="text-[#F5F5F7]">{item.label}</span>
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[#A78BFA] hover:text-[#C4B5FD] truncate max-w-sm"
+                            >
+                              <span className="truncate">{item.url}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          </div>
+                        ) : item.kind === 'description_update' ? (
+                          <div className="space-y-1.5">
+                            <p className="text-xs text-[#E5E7EB] leading-relaxed whitespace-pre-line rounded-xl bg-[#0A0A0F]/80 border border-[#26263A] p-3">
+                              {item.suggested_description}
+                            </p>
+                            {item.label && (
+                              <p className="text-[11px] text-[#9CA3AF]">{item.label}</p>
+                            )}
+                          </div>
+                        ) : item.kind === 'character_suggestion' ? (
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#9CA3AF]">
+                            <span className="text-[#F5F5F7] font-medium">
+                              {item.character_name || item.label}
+                            </span>
+                            {item.character_role && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#1A1A26] border border-[#26263A] text-[#D1D5DB]">
+                                {item.character_role}
+                              </span>
+                            )}
+                            {item.url && (
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#A78BFA] hover:text-[#C4B5FD] truncate max-w-xs"
+                              >
+                                <span className="truncate">Portrait link</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            )}
+                          </div>
+                        ) : item.kind === 'genres' ? (
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] text-[#9CA3AF]">
+                              Replaces title genres on approval:
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {item.suggested_genres && item.suggested_genres.length > 0 ? (
+                                item.suggested_genres.map((genre) => (
+                                  <span
+                                    key={genre}
+                                    className="px-2.5 py-0.5 text-xs font-medium rounded-md bg-[#1C1A30] border border-[#7C3AED]/30 text-[#E5E2F8]"
+                                  >
+                                    {genre}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="px-2.5 py-0.5 text-xs font-medium rounded-md bg-[#1A1A26] border border-[#32324A] text-[#9CA3AF]">
+                                  Uncategorized ([])
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-xs text-[#9CA3AF]">
+                            <span>Suggested status:</span>
+                            <StatusBadge status={item.suggested_status} />
+                            {item.label && <span>· {item.label}</span>}
+                          </div>
+                        )}
+
+                        {item.notes && (
+                          <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
+                            Note: {item.notes}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReject(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleApprove(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#22C55E] hover:bg-[#16A34A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-4">
+            <SectionHeader
+              title="Pending External Discussion"
+              subtitle="Approve or delete user-submitted external notes before they appear in the Overall / External tab"
+            />
+
+            {loading ? (
+              <div className="h-24 rounded-2xl glass-surface animate-pulse" />
+            ) : pendingExternal.length === 0 ? (
+              <div className="rounded-2xl glass-surface p-5 text-xs text-[#9CA3AF]">
+                No pending external discussion notes.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingExternal.map((note) => {
+                  const busy = busyId === note.id;
+                  return (
+                    <article
+                      key={note.id}
+                      className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/titles/${note.titleId}`}
+                            className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate"
+                          >
+                            {note.label || 'External note'}
+                          </Link>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-[#1F1B33] border border-[#7C3AED]/25 text-[#C4B5FD]">
+                            External
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#E5E7EB] leading-relaxed whitespace-pre-line">
+                          {note.text}
+                        </p>
+                        {note.url && (
+                          <a
+                            href={note.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-[#A78BFA] hover:text-[#C4B5FD] truncate max-w-sm"
+                          >
+                            <span className="truncate">{note.url}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDeleteExternal(note)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleApproveExternal(note)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#22C55E] hover:bg-[#16A34A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </MotionPage>
+  );
+}

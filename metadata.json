@@ -1,0 +1,6 @@
+{
+  "name": "ReadSpace",
+  "description": "A dark, mobile-first reading tracker for manga, manhwa, manhua, novels, and comics with CSV catalog import and personal progress tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

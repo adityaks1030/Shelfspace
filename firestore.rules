@@ -1,0 +1,537 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 1000
+        && url.matches('^https?://.+');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalHttpUrl(data, key) {
+      return !(key in data)
+        || data[key] == null
+        || isValidHttpUrl(data[key]);
+    }
+
+    // --- Entity Validation Blueprints (synchronized with firebase-blueprint.json) ---
+    function isValidTitleType(val) {
+      return val in ['manga', 'manhwa', 'manhua', 'novel', 'comic'];
+    }
+
+    function isValidPublicationStatus(val) {
+      return val in ['Ongoing', 'Completed', 'Hiatus', 'Discontinued'];
+    }
+
+    function isValidReadingStatus(val) {
+      return val in ['Reading', 'Completed', 'Plan to Read', 'On Hold', 'Dropped'];
+    }
+
+    function isValidTitle(data) {
+      return data.keys().hasAll(['title', 'title_lower', 'genres', 'created_by', 'created_at'])
+        && data.keys().hasOnly([
+          'title', 'title_lower', 'author', 'author_lower', 'type', 'status',
+          'cover_url', 'description', 'genres', 'tags',
+          'where_to_read', 'related_title_ids', 'characters',
+          'readspace_rating_avg', 'readspace_rating_count',
+          'world_rating', 'world_rating_source',
+          'created_by', 'created_at'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.title_lower is string && data.title_lower.size() >= 1 && data.title_lower.size() <= 200
+        && isOptionalString(data, 'author', 160)
+        && isOptionalString(data, 'author_lower', 160)
+        && (!('type' in data) || data.type == null || isValidTitleType(data.type))
+        && (!('status' in data) || data.status == null || isValidPublicationStatus(data.status))
+        && isOptionalHttpUrl(data, 'cover_url')
+        && isOptionalString(data, 'description', 3000)
+        && data.genres is list && data.genres.size() <= 15
+        && (data.genres.size() == 0 || (data.genres[0] is string && data.genres[0].size() >= 1 && data.genres[0].size() <= 50))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 50))))
+        && (!('where_to_read' in data) || (data.where_to_read is list && data.where_to_read.size() <= 10 && (data.where_to_read.size() == 0 || data.where_to_read[0] is map)))
+        && (!('related_title_ids' in data) || (data.related_title_ids is list && data.related_title_ids.size() <= 12 && (data.related_title_ids.size() == 0 || isValidId(data.related_title_ids[0]))))
+        && (!('characters' in data) || (data.characters is list && data.characters.size() <= 24 && (data.characters.size() == 0 || data.characters[0] is map)))
+        && (!('readspace_rating_avg' in data) || data.readspace_rating_avg == null || (data.readspace_rating_avg is number && data.readspace_rating_avg >= 0 && data.readspace_rating_avg <= 10))
+        && (!('readspace_rating_count' in data) || data.readspace_rating_count == null || (data.readspace_rating_count is int && data.readspace_rating_count >= 0 && data.readspace_rating_count <= 1000000))
+        && (!('world_rating' in data) || data.world_rating == null || (data.world_rating is number && data.world_rating >= 0 && data.world_rating <= 10))
+        && isOptionalString(data, 'world_rating_source', 40)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp;
+    }
+
+    function isValidRating(data) {
+      return data.keys().hasAll(['userId', 'titleId', 'score', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'titleId', 'score', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.titleId)
+        && data.score is int && data.score >= 1 && data.score <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['userId', 'titleId', 'authorName', 'text', 'contains_spoilers', 'likesCount', 'replyCount', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'titleId', 'authorName', 'text', 'contains_spoilers', 'likesCount', 'replyCount', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.titleId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 3000
+        && data.contains_spoilers is bool
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000
+        && data.replyCount is int && data.replyCount >= 0 && data.replyCount <= 1000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReviewLike(data) {
+      return data.keys().hasAll(['userId', 'reviewId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'reviewId', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.reviewId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReviewReply(data) {
+      return data.keys().hasAll(['reviewId', 'userId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['reviewId', 'userId', 'authorName', 'text', 'createdAt'])
+        && isValidId(data.reviewId)
+        && isValidId(data.userId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExternalDiscussion(data) {
+      return data.keys().hasAll(['titleId', 'source', 'label', 'text', 'submittedBy', 'approved', 'createdAt'])
+        && data.keys().hasOnly(['titleId', 'source', 'label', 'url', 'text', 'submittedBy', 'approved', 'createdAt'])
+        && isValidId(data.titleId)
+        && data.source == 'external'
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && isOptionalHttpUrl(data, 'url')
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 3000
+        && isValidId(data.submittedBy)
+        && data.approved is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll([
+          'title_id', 'title_name', 'kind', 'label', 'status', 'submitted_by', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'title_id', 'title_name', 'kind', 'label', 'url',
+          'suggested_status', 'suggested_description', 'suggested_genres',
+          'character_name', 'character_role',
+          'notes', 'status', 'submitted_by',
+          'created_at', 'reviewed_by', 'reviewed_at'
+        ])
+        && isValidId(data.title_id)
+        && data.title_name is string && data.title_name.size() >= 1 && data.title_name.size() <= 200
+        && data.kind in ['where_to_read', 'status_update', 'description_update', 'character_suggestion', 'genres']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && isOptionalHttpUrl(data, 'url')
+        && (!('suggested_status' in data) || data.suggested_status == null || isValidPublicationStatus(data.suggested_status))
+        && isOptionalString(data, 'suggested_description', 3000)
+        && (!('suggested_genres' in data) || data.suggested_genres == null || (data.suggested_genres is list && data.suggested_genres.size() <= 15 && (data.suggested_genres.size() == 0 || (data.suggested_genres[0] is string && data.suggested_genres[0].size() >= 1 && data.suggested_genres[0].size() <= 50))))
+        && isOptionalString(data, 'character_name', 80)
+        && isOptionalString(data, 'character_role', 40)
+        && isOptionalString(data, 'notes', 500)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidId(data.submitted_by)
+        && data.created_at is timestamp
+        && (!('reviewed_by' in data) || data.reviewed_by == null || isValidId(data.reviewed_by))
+        && (!('reviewed_at' in data) || data.reviewed_at == null || data.reviewed_at is timestamp);
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll(['id', 'username', 'created_at'])
+        && data.keys().hasOnly(['id', 'username', 'avatar_url', 'bio', 'created_at'])
+        && isValidId(data.id)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 40
+        && isOptionalHttpUrl(data, 'avatar_url')
+        && isOptionalString(data, 'bio', 320)
+        && data.created_at is timestamp;
+    }
+
+    function isValidLibraryEntry(data) {
+      return data.keys().hasAll([
+          'user_id', 'title_id', 'reading_status', 'current_chapter', 'title_name', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'user_id', 'title_id', 'reading_status', 'current_chapter', 'total_chapters',
+          'title_name', 'title_author', 'title_type', 'title_status', 'title_cover_url', 'updated_at'
+        ])
+        && isValidId(data.user_id)
+        && isValidId(data.title_id)
+        && isValidReadingStatus(data.reading_status)
+        && data.current_chapter is int && data.current_chapter >= 0 && data.current_chapter <= 100000
+        && (!('total_chapters' in data) || data.total_chapters == null || (data.total_chapters is int && data.total_chapters >= 1 && data.total_chapters <= 100000))
+        && data.title_name is string && data.title_name.size() >= 1 && data.title_name.size() <= 200
+        && isOptionalString(data, 'title_author', 160)
+        && (!('title_type' in data) || data.title_type == null || isValidTitleType(data.title_type))
+        && (!('title_status' in data) || data.title_status == null || isValidPublicationStatus(data.title_status))
+        && isOptionalHttpUrl(data, 'title_cover_url')
+        && data.updated_at is timestamp;
+    }
+
+    function isValidTitleStats(data) {
+      return data.keys().hasAll([
+          'title_id', 'total_adds', 'recent_adds', 'completed_adds', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'title_id', 'total_adds', 'recent_adds', 'completed_adds', 'is_seeded', 'updated_at'
+        ])
+        && isValidId(data.title_id)
+        && data.total_adds is int && data.total_adds >= 0 && data.total_adds <= 1000000
+        && data.recent_adds is int && data.recent_adds >= 0 && data.recent_adds <= 1000000
+        && data.completed_adds is int && data.completed_adds >= 0 && data.completed_adds <= 1000000
+        && (!('is_seeded' in data) || data.is_seeded is bool)
+        && data.updated_at is timestamp;
+    }
+
+    function isCatalogAdmin() {
+      return isEmailVerified()
+        && request.auth.token.email == 'lesgo101010@gmail.com';
+    }
+
+    function isValidReadspaceRatingFields(data) {
+      return (!('readspace_rating_avg' in data) || data.readspace_rating_avg == null || (data.readspace_rating_avg is number && data.readspace_rating_avg >= 0 && data.readspace_rating_avg <= 10))
+        && (!('readspace_rating_count' in data) || data.readspace_rating_count == null || (data.readspace_rating_count is int && data.readspace_rating_count >= 0 && data.readspace_rating_count <= 1000000));
+    }
+
+    // --- Collection: /titles ---
+    match /titles/{titleId} {
+      allow get: if isValidId(titleId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(titleId)
+        && isValidTitle(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().created_at == request.time;
+      allow update: if isSignedIn()
+        && isValidId(titleId)
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'readspace_rating_avg', 'readspace_rating_count'
+            ])
+            && isValidReadspaceRatingFields(incoming())
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'world_rating', 'world_rating_source'
+            ])
+            && (!('world_rating' in incoming()) || incoming().world_rating == null || (incoming().world_rating is number && incoming().world_rating >= 0 && incoming().world_rating <= 10))
+            && isOptionalString(incoming(), 'world_rating_source', 40)
+          )
+          || (
+            isEmailVerified()
+            && isValidTitle(incoming())
+            && incoming().created_by == existing().created_by
+            && incoming().created_at == existing().created_at
+            && (
+              (isCatalogAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'title_lower', 'author', 'author_lower', 'type',
+                'status', 'description', 'cover_url', 'genres', 'tags', 'where_to_read',
+                'related_title_ids', 'characters', 'world_rating', 'world_rating_source',
+                'readspace_rating_avg', 'readspace_rating_count'
+              ]))
+              || (existing().created_by == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+                'genres', 'tags', 'related_title_ids', 'characters',
+                'readspace_rating_avg', 'readspace_rating_count'
+              ]))
+            )
+          )
+        );
+      allow delete: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(titleId)
+        && (existing().created_by == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /title_suggestions ---
+    match /title_suggestions/{suggestionId} {
+      allow get: if isSignedIn()
+        && isValidId(suggestionId)
+        && (isCatalogAdmin() || (resource != null && resource.data.submitted_by == request.auth.uid));
+      allow list: if isSignedIn()
+        && (isCatalogAdmin() || resource.data.submitted_by == request.auth.uid);
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(suggestionId)
+        && isValidSuggestion(incoming())
+        && incoming().submitted_by == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().created_at == request.time
+        && (!('reviewed_by' in incoming()) || incoming().reviewed_by == null)
+        && (!('reviewed_at' in incoming()) || incoming().reviewed_at == null)
+        && exists(/databases/$(database)/documents/titles/$(incoming().title_id));
+      allow update: if isCatalogAdmin()
+        && isValidId(suggestionId)
+        && isValidSuggestion(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().submitted_by == existing().submitted_by
+        && incoming().title_id == existing().title_id
+        && incoming().created_at == existing().created_at
+        && incoming().reviewed_by == request.auth.uid
+        && incoming().reviewed_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewed_by', 'reviewed_at'
+        ]);
+      allow delete: if isCatalogAdmin() && isValidId(suggestionId);
+    }
+
+    // --- Collection: /profiles ---
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidProfile(incoming())
+        && incoming().id == request.auth.uid
+        && incoming().created_at == request.time;
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidProfile(incoming())
+        && existing().id == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatar_url', 'bio']);
+      allow delete: if false;
+    }
+
+    // --- Collection: /user_library ---
+    match /user_library/{entryId} {
+      allow get: if isSignedIn()
+        && isValidId(entryId)
+        && (
+          (resource == null && entryId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+          || (resource != null && resource.data.user_id == request.auth.uid)
+        );
+      allow list: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(entryId)
+        && isValidLibraryEntry(incoming())
+        && incoming().user_id == request.auth.uid
+        && incoming().updated_at == request.time
+        && entryId == request.auth.uid + '_' + incoming().title_id
+        && exists(/databases/$(database)/documents/titles/$(incoming().title_id));
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(entryId)
+        && isValidLibraryEntry(incoming())
+        && existing().user_id == request.auth.uid
+        && incoming().user_id == existing().user_id
+        && incoming().title_id == existing().title_id
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'reading_status', 'current_chapter', 'total_chapters', 'updated_at'
+        ]);
+      allow delete: if isSignedIn()
+        && isValidId(entryId)
+        && existing().user_id == request.auth.uid;
+    }
+
+    // --- Collection: /title_stats ---
+    match /title_stats/{titleId} {
+      allow get: if isValidId(titleId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(titleId)
+        && isValidTitleStats(incoming())
+        && incoming().title_id == titleId
+        && incoming().updated_at == request.time
+        && (
+          isCatalogAdmin()
+          || (
+            (!('is_seeded' in incoming()) || incoming().is_seeded == false)
+            && incoming().total_adds <= 1
+            && incoming().recent_adds <= 1
+            && incoming().completed_adds <= 1
+          )
+        );
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(titleId)
+        && isValidTitleStats(incoming())
+        && incoming().title_id == existing().title_id
+        && incoming().updated_at == request.time
+        && (
+          isCatalogAdmin()
+          || (
+            incoming().total_adds >= existing().total_adds - 1
+            && incoming().total_adds <= existing().total_adds + 1
+            && incoming().recent_adds >= existing().recent_adds - 1
+            && incoming().recent_adds <= existing().recent_adds + 1
+            && incoming().completed_adds >= existing().completed_adds - 1
+            && incoming().completed_adds <= existing().completed_adds + 1
+            && (!('is_seeded' in incoming()) || incoming().is_seeded == (('is_seeded' in existing()) ? existing().is_seeded : false))
+          )
+        );
+      allow delete: if isCatalogAdmin() && isValidId(titleId);
+    }
+
+    // --- Collection: /ratings ---
+    match /ratings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(ratingId)
+        && isValidRating(incoming())
+        && incoming().userId == request.auth.uid
+        && ratingId == request.auth.uid + '_' + incoming().titleId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
+      allow update: if isSignedIn()
+        && isValidId(ratingId)
+        && isValidRating(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().titleId == existing().titleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidId(ratingId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /reviews ---
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().replyCount == 0
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
+      allow update: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().userId == existing().userId
+        && incoming().titleId == existing().titleId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isCatalogAdmin()
+          || (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'contains_spoilers']))
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount >= existing().likesCount - 1
+            && incoming().likesCount <= existing().likesCount + 1
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['replyCount'])
+            && incoming().replyCount >= existing().replyCount - 1
+            && incoming().replyCount <= existing().replyCount + 1
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(reviewId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /review_likes ---
+    match /review_likes/{likeId} {
+      allow get: if isValidId(likeId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(likeId)
+        && isValidReviewLike(incoming())
+        && incoming().userId == request.auth.uid
+        && likeId == request.auth.uid + '_' + incoming().reviewId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/reviews/$(incoming().reviewId));
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(likeId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /review_replies ---
+    match /review_replies/{replyId} {
+      allow get: if isValidId(replyId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(replyId)
+        && isValidReviewReply(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/reviews/$(incoming().reviewId));
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(replyId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /external_discussions ---
+    match /external_discussions/{noteId} {
+      allow get: if isValidId(noteId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(noteId)
+        && isValidExternalDiscussion(incoming())
+        && incoming().submittedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId))
+        && (isCatalogAdmin() || incoming().approved == false);
+      allow update: if isCatalogAdmin()
+        && isValidId(noteId)
+        && isValidExternalDiscussion(incoming())
+        && incoming().submittedBy == existing().submittedBy
+        && incoming().titleId == existing().titleId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn()
+        && isValidId(noteId)
+        && (existing().submittedBy == request.auth.uid || isCatalogAdmin());
+    }
+  }
+}

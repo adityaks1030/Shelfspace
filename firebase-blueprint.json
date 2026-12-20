@@ -1,0 +1,449 @@
+{
+  "entities": {
+    "Title": {
+      "title": "Title",
+      "description": "A catalog entry for manga, manhwa, manhua, novel, or comic imported via CSV or manual entry.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Display title of the work."
+        },
+        "title_lower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Lowercase normalized title for filtering."
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional author or creator name."
+        },
+        "author_lower": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Lowercase normalized author name."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["manga", "manhwa", "manhua", "novel", "comic"],
+          "description": "Format classification."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Ongoing", "Completed", "Hiatus", "Discontinued"],
+          "description": "Publication status."
+        },
+        "cover_url": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Optional HTTP(S) cover image URL."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Optional synopsis or notes."
+        },
+        "genres": {
+          "type": "array",
+          "description": "Up to 15 genre labels."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 20 descriptive tag labels."
+        },
+        "where_to_read": {
+          "type": "array",
+          "description": "Up to 10 approved reading link objects ({ label, url })."
+        },
+        "related_title_ids": {
+          "type": "array",
+          "description": "Up to 12 manually linked related title document IDs."
+        },
+        "characters": {
+          "type": "array",
+          "description": "Up to 24 optional character gallery entries ({ name, role, image_url })."
+        },
+        "readspace_rating_avg": {
+          "type": "number",
+          "description": "Aggregated ReadSpace community rating average (0-10, rounded to 1 decimal)."
+        },
+        "readspace_rating_count": {
+          "type": "integer",
+          "description": "Total number of ReadSpace community ratings."
+        },
+        "world_rating": {
+          "type": "number",
+          "description": "External world rating (0-10) entered manually by a moderator."
+        },
+        "world_rating_source": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Source label for world rating (e.g. MAL, AniList, External)."
+        },
+        "created_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who created this record."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        }
+      },
+      "required": ["title", "title_lower", "genres", "created_by", "created_at"]
+    },
+    "TitleSuggestion": {
+      "title": "TitleSuggestion",
+      "description": "User-submitted reading link or publication status update pending moderation.",
+      "type": "object",
+      "properties": {
+        "title_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target title document ID."
+        },
+        "title_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Display name of the target title."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["where_to_read", "status_update", "description_update", "character_suggestion", "genres"],
+          "description": "Type of suggestion."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Site name or short suggestion label."
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "HTTP(S) link for where_to_read or optional character portrait URL."
+        },
+        "suggested_status": {
+          "type": "string",
+          "enum": ["Ongoing", "Completed", "Hiatus", "Discontinued"],
+          "description": "Suggested publication status for status_update suggestions."
+        },
+        "suggested_description": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Suggested synopsis text for description_update suggestions."
+        },
+        "character_name": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Suggested character name for character_suggestion entries."
+        },
+        "character_role": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional character role for character_suggestion entries."
+        },
+        "suggested_genres": {
+          "type": "array",
+          "description": "Up to 15 canonical genres for genres suggestions (replaces existing genres on approval)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional context provided by submitter."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Moderation state."
+        },
+        "submitted_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Submitter Firebase Auth UID."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of submission."
+        },
+        "reviewed_by": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Moderator UID once reviewed."
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp once reviewed."
+        }
+      },
+      "required": ["title_id", "title_name", "kind", "label", "status", "submitted_by", "created_at"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Private user profile preferences without PII email/phone fields.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display handle chosen by the user."
+        },
+        "avatar_url": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Optional HTTP(S) avatar image URL."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 320,
+          "description": "Optional short reader bio."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was initialized."
+        }
+      },
+      "required": ["id", "username", "created_at"]
+    },
+    "UserLibraryEntry": {
+      "title": "UserLibraryEntry",
+      "description": "Per-user reading progress entry linked to a catalog title via deterministic id {user_id}_{title_id}.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced document ID in /titles."
+        },
+        "reading_status": {
+          "type": "string",
+          "enum": ["Reading", "Completed", "Plan to Read", "On Hold", "Dropped"],
+          "description": "User reading shelf status."
+        },
+        "current_chapter": {
+          "type": "integer",
+          "description": "Non-negative current chapter count."
+        },
+        "total_chapters": {
+          "type": "integer",
+          "description": "Optional positive total chapters count."
+        },
+        "title_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Denormalized title name for quota-efficient library rendering."
+        },
+        "title_author": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Denormalized author name."
+        },
+        "title_type": {
+          "type": "string",
+          "enum": ["manga", "manhwa", "manhua", "novel", "comic"],
+          "description": "Denormalized format type."
+        },
+        "title_status": {
+          "type": "string",
+          "enum": ["Ongoing", "Completed", "Hiatus", "Discontinued"],
+          "description": "Denormalized publication status."
+        },
+        "title_cover_url": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Denormalized cover image URL."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["user_id", "title_id", "reading_status", "current_chapter", "title_name", "updated_at"]
+    },
+    "TitleStats": {
+      "title": "TitleStats",
+      "description": "Privacy-safe aggregate library activity counts per title for Popular, Trending, and Hidden Gems shelves.",
+      "type": "object",
+      "properties": {
+        "title_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced catalog title document ID."
+        },
+        "total_adds": {
+          "type": "integer",
+          "description": "Total number of library adds across readers."
+        },
+        "recent_adds": {
+          "type": "integer",
+          "description": "Number of library adds/updates in the past 7 days."
+        },
+        "completed_adds": {
+          "type": "integer",
+          "description": "Number of completed library entries."
+        },
+        "is_seeded": {
+          "type": "boolean",
+          "description": "True when created by the moderator Seed activity debug action."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest aggregate update."
+        }
+      },
+      "required": ["title_id", "total_adds", "recent_adds", "completed_adds", "updated_at"]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "One ReadSpace community rating (1-10) per user per title, keyed as {userId}_{titleId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "titleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "score": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "titleId", "score", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Book-level ReadSpace user review with optional spoiler masking and counters.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "titleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "contains_spoilers": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "replyCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "titleId", "authorName", "text", "contains_spoilers", "likesCount", "replyCount", "createdAt"]
+    },
+    "ReviewLike": {
+      "title": "ReviewLike",
+      "description": "Unique like per (userId, reviewId) pair keyed as {userId}_{reviewId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reviewId", "createdAt"]
+    },
+    "ReviewReply": {
+      "title": "ReviewReply",
+      "description": "Reply to a book-level ReadSpace review.",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reviewId", "userId", "authorName", "text", "createdAt"]
+    },
+    "ExternalDiscussion": {
+      "title": "ExternalDiscussion",
+      "description": "Separate realm for book-level overall/external discussion notes, never mixed with ReadSpace user reviews.",
+      "type": "object",
+      "properties": {
+        "titleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": { "type": "string", "enum": ["external"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "url": { "type": "string", "maxLength": 1000, "pattern": "^https?://.+" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleId", "source", "label", "text", "submittedBy", "approved", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/titles/{titleId}": {
+      "schema": { "$ref": "#/entities/Title" },
+      "description": "Shared catalog of titles populated strictly through CSV import or manual creation."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Private reader profile metadata keyed by Firebase Auth UID (no PII email/phone stored)."
+    },
+    "/user_library/{entryId}": {
+      "schema": { "$ref": "#/entities/UserLibraryEntry" },
+      "description": "Owner-scoped reading tracker entries keyed deterministically by {user_id}_{title_id}."
+    },
+    "/title_suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/TitleSuggestion" },
+      "description": "Community suggestions for Where to Read links, genre fixes, characters, and status updates awaiting moderation."
+    },
+    "/title_stats/{titleId}": {
+      "schema": { "$ref": "#/entities/TitleStats" },
+      "description": "Aggregate reader activity counters per title without storing user IDs or PII."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/Rating" },
+      "description": "Per-user 1-10 ReadSpace community ratings keyed by {userId}_{titleId}."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Book-level ReadSpace user reviews with optional spoiler masking."
+    },
+    "/review_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/ReviewLike" },
+      "description": "Unique likes per user and review keyed by {userId}_{reviewId}."
+    },
+    "/review_replies/{replyId}": {
+      "schema": { "$ref": "#/entities/ReviewReply" },
+      "description": "Replies under book-level ReadSpace user reviews."
+    },
+    "/external_discussions/{noteId}": {
+      "schema": { "$ref": "#/entities/ExternalDiscussion" },
+      "description": "Separate overall/external discussion notes tagged with source=external."
+    }
+  }
+}
