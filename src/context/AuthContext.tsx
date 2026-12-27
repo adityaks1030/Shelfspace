@@ -43,6 +43,22 @@ function deriveUsername(user: User): string {
   return 'reader';
 }
 
+function buildFallbackProfile(activeUser: User): ProfileRecord {
+  const username = deriveUsername(activeUser);
+  return {
+    id: activeUser.uid,
+    username,
+    usernameLower: username.toLowerCase(),
+    avatar_url: activeUser.photoURL,
+    bio: null,
+    isPublic: true,
+    followersCount: 0,
+    followingCount: 0,
+    favoriteTitleIds: [],
+    created_at: null,
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
@@ -50,13 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadOrCreateProfile = useCallback(async (activeUser: User) => {
     if (!activeUser.emailVerified) {
-      setProfile({
-        id: activeUser.uid,
-        username: deriveUsername(activeUser),
-        avatar_url: activeUser.photoURL,
-        bio: null,
-        created_at: null,
-      });
+      setProfile(buildFallbackProfile(activeUser));
       return;
     }
     try {
@@ -68,13 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setProfile(loaded);
     } catch {
       // Fallback view model until verification or rules permit profile write
-      setProfile({
-        id: activeUser.uid,
-        username: deriveUsername(activeUser),
-        avatar_url: activeUser.photoURL,
-        bio: null,
-        created_at: null,
-      });
+      setProfile(buildFallbackProfile(activeUser));
     }
   }, []);
 

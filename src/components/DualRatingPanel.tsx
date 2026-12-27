@@ -8,9 +8,11 @@ import {
   deleteUserRating,
   getTitleById,
   getUserRating,
+  logActivity,
   setUserRating,
   updateTitleWorldRating,
 } from '../lib/data';
+import { checkAndAwardBadges } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
 import { ADMIN_EMAIL, LIMITS, type TitleRecord } from '../types/readspace';
 
@@ -77,6 +79,18 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
       onTitleUpdated({
         readspace_rating_avg: res.avg,
         readspace_rating_count: res.count,
+      });
+      void logActivity({
+        userId: user.uid,
+        type: 'rated',
+        titleId: title.id,
+        titleName: title.title,
+        titleCoverUrl: title.cover_url,
+        metadata: { score: res.rating.score },
+      });
+      void checkAndAwardBadges(user.uid, {
+        eventKind: 'rating',
+        eventTime: new Date(),
       });
       // Immediately re-fetch persisted state from Firestore
       const [persistedRating, persistedTitle] = await Promise.all([

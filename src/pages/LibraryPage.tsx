@@ -8,7 +8,8 @@ import { SkeletonCard } from '../components/SkeletonCard';
 import { EmptyState } from '../components/EmptyState';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { listUserLibrary, updateLibraryEntry } from '../lib/data';
+import { listUserLibrary, logActivity, updateLibraryEntry } from '../lib/data';
+import { checkAndAwardBadges, recomputeUserChallengesProgress } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   READING_STATUSES,
@@ -74,6 +75,16 @@ export function LibraryPage() {
     );
     try {
       await updateLibraryEntry(user.uid, entry.title_id, { reading_status: nextStatus });
+      void logActivity({
+        userId: user.uid,
+        type: nextStatus === 'Completed' ? 'completed' : 'status_changed',
+        titleId: entry.title_id,
+        titleName: entry.title_name,
+        titleCoverUrl: entry.title_cover_url,
+        metadata: { fromStatus: entry.reading_status, toStatus: nextStatus },
+      });
+      void recomputeUserChallengesProgress(user.uid, user.displayName || 'A reader');
+      void checkAndAwardBadges(user.uid);
       showToast(`Moved "${entry.title_name}" to ${nextStatus}.`);
     } catch (err) {
       setEntries(prev);

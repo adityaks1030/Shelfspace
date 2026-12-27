@@ -44,6 +44,7 @@ export const LIMITS = {
   REPLY_MAX: 1500,
   WORLD_SOURCE_MAX: 40,
   EXTERNAL_LABEL_MAX: 100,
+  FAVORITES_MAX: 5,
 } as const;
 
 export const HTTP_URL_REGEX = /^https?:\/\/.+/;
@@ -262,9 +263,48 @@ export interface ExternalDiscussionRecord {
 export interface ProfileRecord {
   id: string;
   username: string;
+  usernameLower: string;
   avatar_url: string | null;
   bio: string | null;
+  isPublic: boolean;
+  followersCount: number;
+  followingCount: number;
+  favoriteTitleIds: string[];
   created_at: Date | null;
+}
+
+export interface FollowRecord {
+  id: string;
+  followerId: string;
+  followingId: string;
+  createdAt: Date | null;
+}
+
+export type ActivityType =
+  | 'rated'
+  | 'reviewed'
+  | 'status_changed'
+  | 'progress_updated'
+  | 'completed';
+
+export interface ActivityMetadata {
+  score?: number;
+  contains_spoilers?: boolean;
+  excerpt?: string;
+  fromStatus?: ReadingStatus | null;
+  toStatus?: ReadingStatus;
+  chapter?: number;
+}
+
+export interface ActivityRecord {
+  id: string;
+  userId: string;
+  type: ActivityType;
+  titleId: string;
+  titleName: string;
+  titleCoverUrl: string | null;
+  metadata: ActivityMetadata;
+  createdAt: Date | null;
 }
 
 export interface LibraryEntryRecord {
@@ -384,3 +424,478 @@ export function getInitials(name: string): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
+
+export function formatRelativeTime(date: Date | null): string {
+  if (!date) return 'Just now';
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  const diffWeek = Math.floor(diffDay / 7);
+  if (diffWeek < 5) return `${diffWeek}w ago`;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// =====================================================================
+// Phase 3C: Reading Challenges, Leaderboards, Badges, Notifications
+// =====================================================================
+
+export type ChallengeTargetType =
+  | 'titles_read'
+  | 'chapters_read'
+  | 'specific_type'
+  | 'specific_genre';
+
+export type ChallengeVisibility = 'public' | 'friends' | 'private';
+
+export interface ChallengeMetadata {
+  bookType?: TitleType;
+  genre?: string;
+}
+
+export interface ChallengeRecord {
+  id: string;
+  ownerId: string;
+  title: string;
+  description: string;
+  targetType: ChallengeTargetType;
+  targetCount: number;
+  metadata: ChallengeMetadata;
+  startDate: Date;
+  endDate: Date;
+  visibility: ChallengeVisibility;
+  participantIds: string[];
+  createdAt: Date | null;
+}
+
+export interface ChallengeParticipantRecord {
+  id: string;
+  challengeId: string;
+  userId: string;
+  joinedAt: Date | null;
+  progress: number;
+  completed: boolean;
+  completedAt: Date | null;
+}
+
+export type BadgeCategory =
+  | 'Reading & Library'
+  | 'Genres & Types'
+  | 'Reviews & Ratings'
+  | 'Challenges & Social';
+
+export interface BadgeRecord {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  condition: string;
+  category?: BadgeCategory;
+}
+
+export interface UserBadgeRecord {
+  id: string;
+  userId: string;
+  badgeId: string;
+  earnedAt: Date | null;
+}
+
+export type NotificationType =
+  | 'follow'
+  | 'review_like'
+  | 'review_reply'
+  | 'challenge_update'
+  | 'badge_earned'
+  | 'friend_activity';
+
+export interface NotificationRecord {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  link: string;
+  read: boolean;
+  createdAt: Date | null;
+}
+
+export interface LeaderboardEntry {
+  userId: string;
+  profile: ProfileRecord | null;
+  score: number;
+}
+
+export const BADGE_CATEGORIES: BadgeCategory[] = [
+  'Reading & Library',
+  'Genres & Types',
+  'Reviews & Ratings',
+  'Challenges & Social',
+];
+
+export const STANDARD_BADGES: BadgeRecord[] = [
+  // Existing ID preserved so prior awards stay intact
+  {
+    id: 'first_chapter',
+    name: 'First Chapter',
+    description: 'Added your first title to ReadSpace.',
+    icon: 'BookOpen',
+    condition: 'Add 1 title to library',
+    category: 'Reading & Library',
+  },
+  // READING & LIBRARY
+  {
+    id: 'first_shelf',
+    name: 'First Shelf',
+    description: 'Add your first title to the library.',
+    icon: 'BookOpen',
+    condition: 'Add 1 title to library',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'ten_titles',
+    name: 'Ten Titles',
+    description: 'Have 10 titles in your library.',
+    icon: 'Library',
+    condition: '10 titles in library',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'fifty_titles',
+    name: 'Fifty Titles',
+    description: 'Have 50 titles in your library.',
+    icon: 'LibraryBig',
+    condition: '50 titles in library',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'hundred_club',
+    name: 'Hundred Club',
+    description: 'Have 100 titles in your library.',
+    icon: 'Trophy',
+    condition: '100 titles in library',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'first_finish',
+    name: 'First Finish',
+    description: 'Complete your first title.',
+    icon: 'CheckCircle2',
+    condition: 'Complete 1 title',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'bookworm',
+    name: 'Bookworm',
+    description: 'Complete 10 titles.',
+    icon: 'BookMarked',
+    condition: 'Complete 10 titles',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'completionist',
+    name: 'Completionist',
+    description: 'Complete 50 titles.',
+    icon: 'Award',
+    condition: 'Complete 50 titles',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'marathoner',
+    name: 'Marathoner',
+    description: 'Read 100 total chapters.',
+    icon: 'Flame',
+    condition: 'Read 100 chapters',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'chapter_grinder',
+    name: 'Chapter Grinder',
+    description: 'Read 500 total chapters.',
+    icon: 'FastForward',
+    condition: 'Read 500 chapters',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'chapter_legend',
+    name: 'Chapter Legend',
+    description: 'Read 1,000 total chapters.',
+    icon: 'Zap',
+    condition: 'Read 1,000 chapters',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'night_owl',
+    name: 'Night Owl',
+    description: 'Update reading progress or rate a title between 12 AM and 5 AM.',
+    icon: 'Moon',
+    condition: 'Read or rate 12–5 AM',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'early_bird',
+    name: 'Early Bird',
+    description: 'Update reading progress between 5 AM and 8 AM.',
+    icon: 'Sun',
+    condition: 'Read 5–8 AM',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'streak_starter',
+    name: 'Streak Starter',
+    description: 'Maintain a 3-day reading streak.',
+    icon: 'Calendar',
+    condition: '3-day reading streak',
+    category: 'Reading & Library',
+  },
+  {
+    id: 'week_warrior',
+    name: 'Week Warrior',
+    description: 'Maintain a 7-day reading streak.',
+    icon: 'CalendarCheck',
+    condition: '7-day reading streak',
+    category: 'Reading & Library',
+  },
+
+  // GENRES & TYPES
+  {
+    id: 'genre_explorer',
+    name: 'Genre Explorer',
+    description: 'Read titles from 5 different genres.',
+    icon: 'Compass',
+    condition: '5 different genres',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'genre_master',
+    name: 'Genre Master',
+    description: 'Read titles from 10 different genres.',
+    icon: 'Layers',
+    condition: '10 different genres',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'manga_reader',
+    name: 'Manga Reader',
+    description: 'Complete 5 manga.',
+    icon: 'BookOpen',
+    condition: 'Complete 5 manga',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'manhwa_reader',
+    name: 'Manhwa Reader',
+    description: 'Complete 5 manhwa.',
+    icon: 'Sparkles',
+    condition: 'Complete 5 manhwa',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'manhua_reader',
+    name: 'Manhua Reader',
+    description: 'Complete 5 manhua.',
+    icon: 'ScrollText',
+    condition: 'Complete 5 manhua',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'novel_reader',
+    name: 'Novel Reader',
+    description: 'Complete 5 novels.',
+    icon: 'BookText',
+    condition: 'Complete 5 novels',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'fantasy_fan',
+    name: 'Fantasy Fan',
+    description: 'Complete 5 Fantasy titles.',
+    icon: 'Wand2',
+    condition: 'Complete 5 Fantasy',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'romance_fan',
+    name: 'Romance Fan',
+    description: 'Complete 5 Romance titles.',
+    icon: 'Heart',
+    condition: 'Complete 5 Romance',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'action_fan',
+    name: 'Action Fan',
+    description: 'Complete 5 Action titles.',
+    icon: 'Swords',
+    condition: 'Complete 5 Action',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'isekai_traveler',
+    name: 'Isekai Traveler',
+    description: 'Complete 5 Isekai titles.',
+    icon: 'DoorOpen',
+    condition: 'Complete 5 Isekai',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'cultivation_adept',
+    name: 'Cultivation Adept',
+    description: 'Complete 5 Cultivation titles.',
+    icon: 'Mountain',
+    condition: 'Complete 5 Cultivation',
+    category: 'Genres & Types',
+  },
+  {
+    id: 'sports_fan',
+    name: 'Sports Fan',
+    description: 'Complete 5 Sports titles.',
+    icon: 'Dumbbell',
+    condition: 'Complete 5 Sports',
+    category: 'Genres & Types',
+  },
+
+  // REVIEWS & RATINGS
+  {
+    id: 'first_rating',
+    name: 'First Rating',
+    description: 'Rate your first title.',
+    icon: 'Star',
+    condition: 'Rate 1 title',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'critic',
+    name: 'Critic',
+    description: 'Write 5 reviews.',
+    icon: 'MessageSquare',
+    condition: 'Write 5 reviews',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'prolific_reviewer',
+    name: 'Prolific Reviewer',
+    description: 'Write 25 reviews.',
+    icon: 'PenTool',
+    condition: 'Write 25 reviews',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'helpful_hand',
+    name: 'Helpful Hand',
+    description: 'Receive 10 likes on your reviews.',
+    icon: 'ThumbsUp',
+    condition: '10 review likes',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'discussion_starter',
+    name: 'Discussion Starter',
+    description: 'Receive 5 replies on your reviews.',
+    icon: 'MessagesSquare',
+    condition: '5 review replies',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'spoiler_chief',
+    name: 'Spoiler Chief',
+    description: 'Write 3 reviews with spoiler tags.',
+    icon: 'EyeOff',
+    condition: '3 spoiler reviews',
+    category: 'Reviews & Ratings',
+  },
+  {
+    id: 'world_traveler',
+    name: 'World Traveler',
+    description: 'Add 10 titles with World Ratings to your library.',
+    icon: 'Globe',
+    condition: '10 world-rated titles',
+    category: 'Reviews & Ratings',
+  },
+
+  // CHALLENGES & SOCIAL
+  {
+    id: 'challenge_rookie',
+    name: 'Challenge Rookie',
+    description: 'Join your first challenge.',
+    icon: 'Flag',
+    condition: 'Join 1 challenge',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'challenge_champion',
+    name: 'Challenge Champion',
+    description: 'Complete 1 reading challenge.',
+    icon: 'Medal',
+    condition: 'Complete 1 challenge',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'challenge_veteran',
+    name: 'Challenge Veteran',
+    description: 'Complete 5 reading challenges.',
+    icon: 'Crown',
+    condition: 'Complete 5 challenges',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'host',
+    name: 'Host',
+    description: 'Create your first challenge.',
+    icon: 'Users',
+    condition: 'Create 1 challenge',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'social_butterfly',
+    name: 'Social Butterfly',
+    description: 'Follow 10 readers.',
+    icon: 'UserPlus',
+    condition: 'Follow 10 readers',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'popular_reader',
+    name: 'Popular Reader',
+    description: 'Gain 10 followers.',
+    icon: 'HeartHandshake',
+    condition: 'Gain 10 followers',
+    category: 'Challenges & Social',
+  },
+  {
+    id: 'community_pillar',
+    name: 'Community Pillar',
+    description: 'Earn 15 total badges.',
+    icon: 'Sparkle',
+    condition: 'Earn 15 badges',
+    category: 'Challenges & Social',
+  },
+];
+
+export function formatChallengeTarget(challenge: {
+  targetType: ChallengeTargetType;
+  targetCount: number;
+  metadata?: ChallengeMetadata;
+}): string {
+  const n = challenge.targetCount.toLocaleString();
+  switch (challenge.targetType) {
+    case 'titles_read':
+      return `Complete ${n} title${challenge.targetCount === 1 ? '' : 's'}`;
+    case 'chapters_read':
+      return `Read ${n} chapter${challenge.targetCount === 1 ? '' : 's'}`;
+    case 'specific_type': {
+      const label = challenge.metadata?.bookType
+        ? formatTitleType(challenge.metadata.bookType)
+        : 'Titles';
+      return `Complete ${n} ${label}`;
+    }
+    case 'specific_genre': {
+      const genre = challenge.metadata?.genre || 'Any Genre';
+      return `Complete ${n} ${genre} title${challenge.targetCount === 1 ? '' : 's'}`;
+    }
+  }
+}
+

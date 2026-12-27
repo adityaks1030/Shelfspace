@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Check,
   Database,
+  Download,
   ExternalLink,
   Globe2,
   Loader2,
@@ -25,8 +26,10 @@ import { useToast } from '../context/ToastContext';
 import {
   approveExternalDiscussion,
   approveSuggestion,
+  BACKUP_COLLECTIONS,
   clearSeededTitleStats,
   deleteExternalDiscussion,
+  exportCollectionsBackup,
   listAllRemainingTitles,
   listPendingExternalDiscussions,
   listPendingSuggestions,
@@ -34,6 +37,7 @@ import {
   seedExampleRichMetadata,
   seedTitleActivityStats,
   updateTitleWorldRating,
+  type BackupCollectionName,
 } from '../lib/data';
 import { extractFriendlyError } from '../lib/firebase';
 import {
@@ -69,6 +73,12 @@ export function ModerationPage() {
   const [seedingExamples, setSeedingExamples] = useState(false);
   const [clearingSeed, setClearingSeed] = useState(false);
   const [seedMessage, setSeedMessage] = useState<string | null>(null);
+  const [activeBackupKey, setActiveBackupKey] = useState<string | null>(null);
+  const [backupProgress, setBackupProgress] = useState<string | null>(null);
+  const [backupSummary, setBackupSummary] = useState<{
+    text: string;
+    partial: boolean;
+  } | null>(null);
 
   const fetchQueue = useCallback(async () => {
     if (!isAdmin) {
@@ -302,6 +312,102 @@ export function ModerationPage() {
     }
   };
 
+  const backupPresets: Array<{
+    key: string;
+    label: string;
+    filename: string;
+    collections: readonly BackupCollectionName[];
+  }> = [
+    {
+      key: 'titles',
+      label: 'Backup titles',
+      filename: 'titles_backup.json',
+      collections: ['titles'],
+    },
+    {
+      key: 'social',
+      label: 'Backup ratings+reviews',
+      filename: 'social_backup.json',
+      collections: ['ratings', 'reviews', 'review_likes', 'review_replies'],
+    },
+    {
+      key: 'user',
+      label: 'Backup profiles+library',
+      filename: 'user_backup.json',
+      collections: ['profiles', 'user_library', 'title_suggestions'],
+    },
+    {
+      key: 'all',
+      label: 'Backup everything (slow)',
+      filename: 'readspace_backup.json',
+      collections: BACKUP_COLLECTIONS,
+    },
+  ];
+
+  const handleRunBackup = async (preset: (typeof backupPresets)[number]) => {
+    setActiveBackupKey(preset.key);
+    setBackupProgress(`Starting ${preset.label} (0/${preset.collections.length} collections · 0 docs)...`);
+    setBackupSummary(null);
+    try {
+      const result = await exportCollectionsBackup(
+        preset.collections,
+        ({ collection: name, index, total, phase, count, totalDocs }) => {
+          if (phase === 'reading') {
+            setBackupProgress(
+              `Reading ${name} (${index}/${total}) · ${totalDocs} docs collected so far...`,
+            );
+          } else if (phase === 'done') {
+            setBackupProgress(
+              `Finished ${name} (${count ?? 0} docs) · ${index}/${total} collections · ${totalDocs} docs total`,
+            );
+          } else if (phase === 'waiting') {
+            setBackupProgress(
+              `Paused 1s after ${name} (${index}/${total}) · ${totalDocs} docs collected so far...`,
+            );
+          }
+        },
+        1000,
+      );
+
+      const json = JSON.stringify(result.payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = preset.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      const exportedParts = result.exportedCollections.map(
+        (name) => `${name}: ${result.counts[name] ?? 0}`,
+      );
+      if (result.stoppedOnQuota) {
+        const skippedText = result.skippedCollections.join(', ');
+        setBackupSummary({
+          partial: true,
+          text: `Saved partial ${preset.filename} — stopped at "${result.failedCollection}" due to Firestore quota limit. Exported (${result.totalDocs} docs): ${exportedParts.length > 0 ? exportedParts.join(' · ') : 'none'}. Not exported: ${skippedText}.`,
+        });
+        showToast(
+          `Quota limit hit on "${result.failedCollection}". Saved partial ${preset.filename}.`,
+          'info',
+        );
+      } else {
+        setBackupSummary({
+          partial: false,
+          text: `Downloaded ${preset.filename} (${result.totalDocs} docs total — ${exportedParts.join(' · ')})`,
+        });
+        showToast(`Downloaded ${preset.filename}.`);
+      }
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not export backup.'), 'error');
+    } finally {
+      setActiveBackupKey(null);
+      setBackupProgress(null);
+    }
+  };
+
   if (!isAdmin) {
     return (
       <MotionPage className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -375,6 +481,67 @@ export function ModerationPage() {
           </button>
         </div>
       </div>
+
+      {/* Temporary Read-Only Backup Card */}
+      <section className="rounded-2xl glass-surface p-5 space-y-3 border border-[#7C3AED]/30">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
+            <Download className="w-4 h-4 text-[#A78BFA]" />
+            Database Backup (Temporary · Read-Only)
+          </h2>
+          <p className="text-xs text-[#9CA3AF] max-w-2xl leading-relaxed">
+            Export one group at a time sequentially with a 1s pause between collections to conserve
+            Firestore read quota. Stops gracefully and downloads a partial JSON file if a quota
+            error occurs.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {backupPresets.map((preset) => {
+            const isActive = activeBackupKey === preset.key;
+            const isAnyBusy = activeBackupKey !== null;
+            return (
+              <button
+                key={preset.key}
+                type="button"
+                onClick={() => void handleRunBackup(preset)}
+                disabled={isAnyBusy}
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55 ${
+                  preset.key === 'titles'
+                    ? 'text-white bg-[#7C3AED] hover:bg-[#8B5CF6]'
+                    : 'text-[#F5F5F7] bg-[#14141F]/90 border border-[#26263A] hover:border-[#8B5CF6]/55'
+                }`}
+              >
+                {isActive ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download
+                    className={`w-3.5 h-3.5 ${
+                      preset.key === 'titles' ? 'text-white' : 'text-[#A78BFA]'
+                    }`}
+                  />
+                )}
+                {isActive ? 'Exporting...' : preset.label}
+              </button>
+            );
+          })}
+        </div>
+        {backupProgress && (
+          <p className="text-xs text-[#C4B5FD] bg-[#0A0A0F]/60 border border-[#7C3AED]/30 rounded-xl px-3.5 py-2 tabular-nums">
+            {backupProgress}
+          </p>
+        )}
+        {backupSummary && (
+          <p
+            className={`text-xs rounded-xl px-3.5 py-2 tabular-nums border ${
+              backupSummary.partial
+                ? 'text-amber-200 bg-amber-500/10 border-amber-400/35'
+                : 'text-[#C4B5FD] bg-[#0A0A0F]/60 border-[#26263A]'
+            }`}
+          >
+            {backupSummary.text}
+          </p>
+        )}
+      </section>
 
       {/* Testing Debug Card: Seed / Clear Shelf Activity */}
       <section className="rounded-2xl glass-surface p-5 space-y-3">

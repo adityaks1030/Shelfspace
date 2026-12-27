@@ -1,12 +1,34 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, BookOpen, Compass, LogOut, ShieldCheck, Upload, User } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Compass,
+  LogOut,
+  ShieldCheck,
+  Trophy,
+  Upload,
+  User,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { NotificationBell } from './NotificationBell';
 import { ADMIN_EMAIL } from '../types/readspace';
 
-const NAV_LINKS = [
+const MOBILE_NAV_LINKS = [
   { to: '/browse', label: 'Browse', icon: Compass },
   { to: '/library', label: 'Library', icon: BookOpen },
+  { to: '/activity', label: 'Activity', icon: Activity },
+  { to: '/import', label: 'Import', icon: Upload },
+  { to: '/stats', label: 'Stats', icon: BarChart3 },
+  { to: '/profile', label: 'Profile', icon: User },
+] as const;
+
+const DESKTOP_NAV_LINKS = [
+  { to: '/browse', label: 'Browse', icon: Compass },
+  { to: '/library', label: 'Library', icon: BookOpen },
+  { to: '/activity', label: 'Activity', icon: Activity },
+  { to: '/challenges', label: 'Challenges', icon: Trophy },
   { to: '/import', label: 'Import', icon: Upload },
   { to: '/stats', label: 'Stats', icon: BarChart3 },
   { to: '/profile', label: 'Profile', icon: User },
@@ -18,6 +40,16 @@ export function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+
+  const isActivePath = (to: string) =>
+    location.pathname === to ||
+    (to === '/browse' && location.pathname.startsWith('/titles/')) ||
+    (to === '/challenges' &&
+      (location.pathname.startsWith('/challenges/') ||
+        location.pathname === '/leaderboards')) ||
+    (to === '/profile' &&
+      (location.pathname.startsWith('/profile/') ||
+        location.pathname.startsWith('/u/')));
 
   const handleLogout = async () => {
     try {
@@ -32,7 +64,7 @@ export function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-40 h-14 md:h-16 bg-[#0A0A0F]/82 backdrop-blur-xl border-b border-[#7C3AED]/20">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 md:gap-6">
           {/* Zone 1: Single-line brand wordmark */}
           <Link
             to="/"
@@ -43,13 +75,11 @@ export function Navbar() {
 
           {/* Zone 2: Clean single-line navigation links */}
           <nav
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium"
             aria-label="Primary navigation"
           >
-            {NAV_LINKS.map(({ to, label }) => {
-              const active =
-                location.pathname === to ||
-                (to === '/browse' && location.pathname.startsWith('/titles/'));
+            {DESKTOP_NAV_LINKS.map(({ to, label }) => {
+              const active = isActivePath(to);
               return (
                 <Link
                   key={to}
@@ -89,8 +119,16 @@ export function Navbar() {
             )}
           </nav>
 
-          {/* Zone 3: Single primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Quick actions + primary auth button */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <Link
+              to="/challenges"
+              aria-label="Reading challenges"
+              className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#14141F] hover:bg-[#1B1B29] border border-[#26263A] text-[#D1D5DB] hover:text-white transition-colors"
+            >
+              <Trophy className="w-4 h-4" />
+            </Link>
+            <NotificationBell />
             {user ? (
               <button
                 type="button"
@@ -98,7 +136,7 @@ export function Navbar() {
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] bg-[#14141F] hover:bg-[#1B1B29] border border-[#26263A] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 text-[#9CA3AF]" />
-                Log Out
+                <span className="hidden sm:inline">Log Out</span>
               </button>
             ) : (
               <Link
@@ -114,22 +152,20 @@ export function Navbar() {
 
       {/* Mobile bottom tab navigation (compact 56px height) */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0A0F]/90 backdrop-blur-xl border-t border-[#7C3AED]/20 grid grid-cols-5"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0A0F]/90 backdrop-blur-xl border-t border-[#7C3AED]/20 grid grid-cols-6"
         aria-label="Mobile navigation"
       >
-        {NAV_LINKS.map(({ to, label, icon: Icon }) => {
-          const active =
-            location.pathname === to ||
-            (to === '/browse' && location.pathname.startsWith('/titles/'));
+        {MOBILE_NAV_LINKS.map(({ to, label, icon: Icon }) => {
+          const active = isActivePath(to);
           return (
             <Link
               key={to}
               to={to}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors min-h-[44px] whitespace-nowrap ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors min-h-[44px] whitespace-nowrap ${
                 active ? 'text-[#8B5CF6]' : 'text-[#9CA3AF]'
               }`}
             >
-              <Icon className="w-5 h-5" />
+              <Icon className="w-4 h-4" />
               <span>{label}</span>
             </Link>
           );

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronDown,
+  Heart,
   PencilLine,
   Plus,
   Tags,
@@ -33,10 +34,13 @@ import {
   getMoreLikeThisByFormat,
   getTitleById,
   getTitlesByIds,
+  logActivity,
   removeLibraryEntry,
   updateLibraryEntry,
+  updateProfile,
   type FormatRelatedShelves,
 } from '../lib/data';
+import { checkAndAwardBadges, recomputeUserChallengesProgress } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   ADMIN_EMAIL,
@@ -49,9 +53,10 @@ import {
 
 export function TitleDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { user, authReady } = useAuth();
+  const { user, profile, setProfileLocal, authReady } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
 
   const [title, setTitle] = useState<TitleRecord | null>(null);
   const [entry, setEntry] = useState<LibraryEntryRecord | null>(null);
@@ -147,6 +152,16 @@ export function TitleDetailPage() {
         recent: 1,
         completed: status === 'Completed' ? 1 : 0,
       });
+      void logActivity({
+        userId: user.uid,
+        type: status === 'Completed' ? 'completed' : 'status_changed',
+        titleId: title.id,
+        titleName: title.title,
+        titleCoverUrl: title.cover_url,
+        metadata: { fromStatus: null, toStatus: status },
+      });
+      void recomputeUserChallengesProgress(user.uid, profile?.username || 'A reader');
+      void checkAndAwardBadges(user.uid);
       setEntry(created);
       setChapterDraft('0');
       setTotalDraft('');
@@ -169,6 +184,16 @@ export function TitleDetailPage() {
       if (wasDone !== isDone) {
         void bumpTitleStats(title.id, { completed: isDone ? 1 : -1 });
       }
+      void logActivity({
+        userId: user.uid,
+        type: isDone ? 'completed' : 'status_changed',
+        titleId: title.id,
+        titleName: title.title,
+        titleCoverUrl: title.cover_url,
+        metadata: { fromStatus: prev.reading_status, toStatus: nextStatus },
+      });
+      void recomputeUserChallengesProgress(user.uid, profile?.username || 'A reader');
+      void checkAndAwardBadges(user.uid);
       showToast(`Status updated to ${nextStatus}.`);
     } catch (err) {
       setEntry(prev);
@@ -208,12 +233,57 @@ export function TitleDetailPage() {
         current_chapter: parsedChapter,
         total_chapters: parsedTotal,
       });
+      if (parsedChapter !== prev.current_chapter) {
+        void logActivity({
+          userId: user.uid,
+          type: 'progress_updated',
+          titleId: title.id,
+          titleName: title.title,
+          titleCoverUrl: title.cover_url,
+          metadata: { chapter: parsedChapter },
+        });
+        void recomputeUserChallengesProgress(user.uid, profile?.username || 'A reader');
+        void checkAndAwardBadges(user.uid, {
+          eventKind: 'progress',
+          eventTime: new Date(),
+        });
+      }
       showToast('Progress saved.');
     } catch (err) {
       setEntry(prev);
       setChapterDraft(String(prev.current_chapter));
       setTotalDraft(prev.total_chapters ? String(prev.total_chapters) : '');
       showToast(extractFriendlyError(err, 'Could not save progress.'), 'error');
+    }
+  };
+
+  const isFavorite = Boolean(title && profile?.favoriteTitleIds.includes(title.id));
+
+  const handleToggleFavorite = async () => {
+    if (!user || !profile || !title) {
+      navigate('/login', { state: { from: `/titles/${id}` } });
+      return;
+    }
+    const curr = profile.favoriteTitleIds ?? [];
+    let next: string[];
+    if (curr.includes(title.id)) {
+      next = curr.filter((tid) => tid !== title.id);
+    } else {
+      if (curr.length >= LIMITS.FAVORITES_MAX) {
+        showToast(`You can pin up to ${LIMITS.FAVORITES_MAX} favorite titles.`, 'info');
+        return;
+      }
+      next = [...curr, title.id];
+    }
+    setFavoriteBusy(true);
+    try {
+      await updateProfile(user.uid, { favoriteTitleIds: next });
+      setProfileLocal({ ...profile, favoriteTitleIds: next });
+      showToast(next.includes(title.id) ? 'Added to favorites.' : 'Removed from favorites.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not update favorites.'), 'error');
+    } finally {
+      setFavoriteBusy(false);
     }
   };
 
@@ -349,6 +419,19 @@ export function TitleDetailPage() {
                 <div className="flex flex-wrap items-center gap-2 mt-4">
                   <TypeBadge type={title.type} />
                   <StatusBadge status={title.status} />
+                  <button
+                    type="button"
+                    disabled={favoriteBusy}
+                    onClick={() => void handleToggleFavorite()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
+                      isFavorite
+                        ? 'bg-rose-500/15 border-rose-400/45 text-rose-200 hover:bg-rose-500/25'
+                        : 'bg-[#0A0A0F]/65 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#8B5CF6]/50'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${isFavorite ? 'fill-rose-400 text-rose-400' : ''}`} />
+                    {isFavorite ? 'Favorited' : 'Favorite'}
+                  </button>
                 </div>
               </div>
 

@@ -29,8 +29,12 @@ import {
   parseGenres,
   parseTags,
   sanitizeHttpUrl,
+  type ActivityMetadata,
+  type ActivityRecord,
+  type ActivityType,
   type CharacterEntry,
   type ExternalDiscussionRecord,
+  type FollowRecord,
   type LibraryEntryRecord,
   type NewTitleInput,
   type ProfileRecord,
@@ -139,12 +143,33 @@ function mapTitleDoc(id: string, data: Record<string, unknown>): TitleRecord {
 }
 
 function mapProfileDoc(id: string, data: Record<string, unknown>): ProfileRecord {
+  const username = String(data.username ?? 'reader');
+  const favoriteTitleIds = Array.isArray(data.favoriteTitleIds)
+    ? data.favoriteTitleIds
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .slice(0, LIMITS.FAVORITES_MAX)
+    : [];
+
   return {
     id,
-    username: String(data.username ?? 'reader'),
+    username,
+    usernameLower:
+      typeof data.usernameLower === 'string' && data.usernameLower.trim()
+        ? data.usernameLower.trim().toLowerCase()
+        : username.trim().toLowerCase(),
     avatar_url:
       typeof data.avatar_url === 'string' ? sanitizeHttpUrl(data.avatar_url) : null,
     bio: typeof data.bio === 'string' && data.bio ? data.bio : null,
+    isPublic: data.isPublic !== false,
+    followersCount:
+      typeof data.followersCount === 'number' && Number.isFinite(data.followersCount)
+        ? Math.max(0, Math.floor(data.followersCount))
+        : 0,
+    followingCount:
+      typeof data.followingCount === 'number' && Number.isFinite(data.followingCount)
+        ? Math.max(0, Math.floor(data.followingCount))
+        : 0,
+    favoriteTitleIds,
     created_at: toDate(data.created_at),
   };
 }
@@ -419,8 +444,13 @@ export async function ensureProfile(
     const payload = {
       id: uid,
       username: cleanUsername,
+      usernameLower: cleanUsername.toLowerCase(),
       avatar_url: cleanAvatar,
       bio: null,
+      isPublic: true,
+      followersCount: 0,
+      followingCount: 0,
+      favoriteTitleIds: [] as string[],
       created_at: serverTimestamp(),
     };
     await setDoc(ref, payload);
@@ -432,19 +462,40 @@ export async function ensureProfile(
 
 export async function updateProfile(
   uid: string,
-  updates: { username: string; bio: string | null },
+  updates: {
+    username?: string;
+    bio?: string | null;
+    isPublic?: boolean;
+    favoriteTitleIds?: string[];
+  },
 ): Promise<void> {
   const path = `profiles/${uid}`;
-  const cleanUsername = updates.username.trim().slice(0, LIMITS.USERNAME_MAX);
-  if (!cleanUsername) {
-    throw new Error('Username cannot be empty.');
+  const patch: Record<string, unknown> = {};
+
+  if (updates.username !== undefined) {
+    const cleanUsername = updates.username.trim().slice(0, LIMITS.USERNAME_MAX);
+    if (!cleanUsername) {
+      throw new Error('Username cannot be empty.');
+    }
+    patch.username = cleanUsername;
+    patch.usernameLower = cleanUsername.toLowerCase();
   }
-  const cleanBio = updates.bio?.trim().slice(0, LIMITS.BIO_MAX) || null;
+  if (updates.bio !== undefined) {
+    patch.bio = updates.bio?.trim().slice(0, LIMITS.BIO_MAX) || null;
+  }
+  if (updates.isPublic !== undefined) {
+    patch.isPublic = Boolean(updates.isPublic);
+  }
+  if (updates.favoriteTitleIds !== undefined) {
+    patch.favoriteTitleIds = Array.from(
+      new Set(updates.favoriteTitleIds.filter(Boolean)),
+    ).slice(0, LIMITS.FAVORITES_MAX);
+  }
+
+  if (Object.keys(patch).length === 0) return;
+
   try {
-    await updateDoc(doc(db, 'profiles', uid), {
-      username: cleanUsername,
-      bio: cleanBio,
-    });
+    await updateDoc(doc(db, 'profiles', uid), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2118,5 +2169,700 @@ export async function deleteExternalDiscussion(noteId: string): Promise<void> {
   }
 }
 
+export const BACKUP_COLLECTIONS = [
+  'titles',
+  'ratings',
+  'reviews',
+  'profiles',
+  'user_library',
+  'review_likes',
+  'review_replies',
+  'title_suggestions',
+] as const;
+
+export type BackupCollectionName = (typeof BACKUP_COLLECTIONS)[number];
+
+export interface BackupPayload {
+  exported_at: string;
+  partial?: boolean;
+  stopped_reason?: string;
+  exported_collections: BackupCollectionName[];
+  skipped_collections: BackupCollectionName[];
+  [key: string]: unknown;
+}
+
+export interface BackupExportResult {
+  payload: BackupPayload;
+  stoppedOnQuota: boolean;
+  failedCollection: BackupCollectionName | null;
+  exportedCollections: BackupCollectionName[];
+  skippedCollections: BackupCollectionName[];
+  counts: Partial<Record<BackupCollectionName, number>>;
+  totalDocs: number;
+}
+
+function isFirestoreQuotaError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: unknown; message?: unknown };
+  const code = typeof err.code === 'string' ? err.code.toLowerCase() : '';
+  const message = typeof err.message === 'string' ? err.message.toLowerCase() : '';
+  return (
+    code === 'resource-exhausted' ||
+    code.includes('resource-exhausted') ||
+    message.includes('resource-exhausted') ||
+    message.includes('resource exhausted') ||
+    message.includes('quota')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function serializeFirestoreValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value ?? null;
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(serializeFirestoreValue);
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.toDate === 'function') {
+      try {
+        return (obj.toDate as () => Date)().toISOString();
+      } catch {
+        // fall through
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      out[k] = serializeFirestoreValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export async function exportCollectionsBackup(
+  collections: readonly BackupCollectionName[],
+  onProgress?: (info: {
+    collection: BackupCollectionName;
+    index: number;
+    total: number;
+    phase: 'reading' | 'waiting' | 'done';
+    count?: number;
+    totalDocs: number;
+  }) => void,
+  delayMs = 1000,
+): Promise<BackupExportResult> {
+  const data: Partial<Record<BackupCollectionName, Array<Record<string, unknown>>>> = {};
+  const counts: Partial<Record<BackupCollectionName, number>> = {};
+  const exportedCollections: BackupCollectionName[] = [];
+  const skippedCollections: BackupCollectionName[] = [];
+  let stoppedOnQuota = false;
+  let failedCollection: BackupCollectionName | null = null;
+  let totalDocs = 0;
+  const total = collections.length;
+
+  for (let i = 0; i < total; i++) {
+    const name = collections[i];
+
+    if (stoppedOnQuota) {
+      data[name] = [];
+      counts[name] = 0;
+      skippedCollections.push(name);
+      continue;
+    }
+
+    onProgress?.({ collection: name, index: i + 1, total, phase: 'reading', totalDocs });
+
+    try {
+      const snap = await getDocs(collection(db, name));
+      const docs = snap.docs.map((d) => ({
+        id: d.id,
+        ...(serializeFirestoreValue(d.data()) as Record<string, unknown>),
+      }));
+      data[name] = docs;
+      counts[name] = docs.length;
+      totalDocs += docs.length;
+      exportedCollections.push(name);
+      onProgress?.({
+        collection: name,
+        index: i + 1,
+        total,
+        phase: 'done',
+        count: docs.length,
+        totalDocs,
+      });
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        stoppedOnQuota = true;
+        failedCollection = name;
+        data[name] = [];
+        counts[name] = 0;
+        skippedCollections.push(name);
+        continue;
+      }
+      handleFirestoreError(error, OperationType.LIST, name);
+    }
+
+    if (i < total - 1 && delayMs > 0) {
+      onProgress?.({ collection: name, index: i + 1, total, phase: 'waiting', totalDocs });
+      await sleep(delayMs);
+    }
+  }
+
+  const payload: BackupPayload = {
+    exported_at: new Date().toISOString(),
+    ...(stoppedOnQuota
+      ? {
+          partial: true,
+          stopped_reason: `Firestore quota limit reached while exporting "${failedCollection}".`,
+        }
+      : {}),
+    exported_collections: exportedCollections,
+    skipped_collections: skippedCollections,
+    ...data,
+  };
+
+  return {
+    payload,
+    stoppedOnQuota,
+    failedCollection,
+    exportedCollections,
+    skippedCollections,
+    counts,
+    totalDocs,
+  };
+}
+
+export async function exportFullBackup(
+  onProgress?: (info: {
+    collection: BackupCollectionName;
+    index: number;
+    total: number;
+    phase: 'reading' | 'waiting' | 'done';
+    count?: number;
+    totalDocs: number;
+  }) => void,
+): Promise<BackupExportResult> {
+  return exportCollectionsBackup(BACKUP_COLLECTIONS, onProgress, 1000);
+}
+
+// =====================================================================
+// Phase 3B: Public Profiles, Asymmetric Follows, and Activity Feed
+// =====================================================================
+
+export function getFollowDocId(followerId: string, followingId: string): string {
+  return `${followerId}_${followingId}`;
+}
+
+function mapFollowDoc(id: string, data: Record<string, unknown>): FollowRecord {
+  return {
+    id,
+    followerId: String(data.followerId ?? ''),
+    followingId: String(data.followingId ?? ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+function mapActivityDoc(id: string, data: Record<string, unknown>): ActivityRecord {
+  const rawType = String(data.type ?? 'status_changed');
+  const type: ActivityType =
+    rawType === 'rated' ||
+    rawType === 'reviewed' ||
+    rawType === 'status_changed' ||
+    rawType === 'progress_updated' ||
+    rawType === 'completed'
+      ? rawType
+      : 'status_changed';
+
+  const rawMeta =
+    data.metadata && typeof data.metadata === 'object'
+      ? (data.metadata as Record<string, unknown>)
+      : {};
+  const metadata: ActivityMetadata = {};
+  if (typeof rawMeta.score === 'number' && Number.isFinite(rawMeta.score)) {
+    metadata.score = rawMeta.score;
+  }
+  if (typeof rawMeta.contains_spoilers === 'boolean') {
+    metadata.contains_spoilers = rawMeta.contains_spoilers;
+  }
+  if (typeof rawMeta.excerpt === 'string') {
+    metadata.excerpt = rawMeta.excerpt;
+  }
+  if (typeof rawMeta.fromStatus === 'string' || rawMeta.fromStatus === null) {
+    metadata.fromStatus = rawMeta.fromStatus as ReadingStatus | null;
+  }
+  if (typeof rawMeta.toStatus === 'string') {
+    metadata.toStatus = rawMeta.toStatus as ReadingStatus;
+  }
+  if (typeof rawMeta.chapter === 'number' && Number.isFinite(rawMeta.chapter)) {
+    metadata.chapter = rawMeta.chapter;
+  }
+
+  return {
+    id,
+    userId: String(data.userId ?? ''),
+    type,
+    titleId: String(data.titleId ?? ''),
+    titleName: String(data.titleName ?? 'Untitled'),
+    titleCoverUrl:
+      typeof data.titleCoverUrl === 'string' ? sanitizeHttpUrl(data.titleCoverUrl) : null,
+    metadata,
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export async function getProfileById(uid: string): Promise<ProfileRecord | null> {
+  if (!uid.trim()) return null;
+  const path = `profiles/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'profiles', uid));
+    if (!snap.exists()) return null;
+    return mapProfileDoc(snap.id, snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function getPublicProfile(identifier: string): Promise<ProfileRecord | null> {
+  const decoded = identifier.trim();
+  if (!decoded) return null;
+
+  // 1. Direct UID lookup
+  if (/^[a-zA-Z0-9_-]{1,128}$/.test(decoded)) {
+    const byId = await getProfileById(decoded).catch(() => null);
+    if (byId) return byId;
+  }
+
+  const lower = decoded.toLowerCase();
+  try {
+    // 2. Indexed normalized username lookup
+    const q = query(
+      collection(db, 'profiles'),
+      where('usernameLower', '==', lower),
+      limit(1),
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      return mapProfileDoc(snap.docs[0].id, snap.docs[0].data());
+    }
+
+    // 3. Fallback scan for legacy profiles created before usernameLower existed
+    const allSnap = await getDocs(query(collection(db, 'profiles'), limit(150)));
+    const match = allSnap.docs.find((d) => {
+      const name = String(d.data().username ?? '').trim().toLowerCase();
+      return name === lower;
+    });
+    if (match) return mapProfileDoc(match.id, match.data());
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'profiles');
+  }
+}
+
+export async function getProfilesByIdsBatch(ids: string[]): Promise<ProfileRecord[]> {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (unique.length === 0) return [];
+  const results = await Promise.all(
+    unique.slice(0, 60).map((id) => getProfileById(id).catch(() => null)),
+  );
+  return results.filter((p): p is ProfileRecord => p !== null);
+}
+
+export async function listDiscoverReaders(
+  excludeUid: string | null,
+  max = 12,
+): Promise<ProfileRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'profiles'), limit(50)));
+    const profiles = snap.docs
+      .map((d) => mapProfileDoc(d.id, d.data()))
+      .filter((p) => p.id !== excludeUid && p.isPublic);
+    profiles.sort((a, b) => {
+      if (b.followersCount !== a.followersCount) return b.followersCount - a.followersCount;
+      const aTime = a.created_at?.getTime() ?? 0;
+      const bTime = b.created_at?.getTime() ?? 0;
+      return bTime - aTime;
+    });
+    return profiles.slice(0, max);
+  } catch {
+    return [];
+  }
+}
+
+export async function isFollowingUser(
+  followerId: string,
+  followingId: string,
+): Promise<boolean> {
+  if (!followerId || !followingId || followerId === followingId) return false;
+  try {
+    const snap = await getDoc(doc(db, 'follows', getFollowDocId(followerId, followingId)));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function getFollowCounts(
+  uid: string,
+): Promise<{ followersCount: number; followingCount: number }> {
+  try {
+    const [followersSnap, followingSnap] = await Promise.all([
+      getCountFromServer(query(collection(db, 'follows'), where('followingId', '==', uid))),
+      getCountFromServer(query(collection(db, 'follows'), where('followerId', '==', uid))),
+    ]);
+    return {
+      followersCount: followersSnap.data().count,
+      followingCount: followingSnap.data().count,
+    };
+  } catch {
+    return { followersCount: 0, followingCount: 0 };
+  }
+}
+
+export async function followUser(
+  followerId: string,
+  followingId: string,
+): Promise<{ followersCount: number; followingCount: number }> {
+  if (followerId === followingId) {
+    throw new Error('You cannot follow yourself.');
+  }
+  const id = getFollowDocId(followerId, followingId);
+  const ref = doc(db, 'follows', id);
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        followerId,
+        followingId,
+        createdAt: serverTimestamp(),
+      });
+
+      // Keep cached counters in sync on both profiles (best-effort, validated ±1 by rules)
+      await Promise.allSettled([
+        (async () => {
+          const targetRef = doc(db, 'profiles', followingId);
+          const targetSnap = await getDoc(targetRef);
+          if (targetSnap.exists()) {
+            const curr =
+              typeof targetSnap.data().followersCount === 'number'
+                ? targetSnap.data().followersCount
+                : 0;
+            await updateDoc(targetRef, { followersCount: curr + 1 });
+          }
+        })(),
+        (async () => {
+          const selfRef = doc(db, 'profiles', followerId);
+          const selfSnap = await getDoc(selfRef);
+          if (selfSnap.exists()) {
+            const curr =
+              typeof selfSnap.data().followingCount === 'number'
+                ? selfSnap.data().followingCount
+                : 0;
+            await updateDoc(selfRef, { followingCount: curr + 1 });
+          }
+        })(),
+      ]);
+    }
+    return await getFollowCounts(followingId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `follows/${id}`);
+  }
+}
+
+export async function unfollowUser(
+  followerId: string,
+  followingId: string,
+): Promise<{ followersCount: number; followingCount: number }> {
+  const id = getFollowDocId(followerId, followingId);
+  const ref = doc(db, 'follows', id);
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await deleteDoc(ref);
+
+      await Promise.allSettled([
+        (async () => {
+          const targetRef = doc(db, 'profiles', followingId);
+          const targetSnap = await getDoc(targetRef);
+          if (targetSnap.exists()) {
+            const curr =
+              typeof targetSnap.data().followersCount === 'number'
+                ? targetSnap.data().followersCount
+                : 0;
+            await updateDoc(targetRef, { followersCount: Math.max(0, curr - 1) });
+          }
+        })(),
+        (async () => {
+          const selfRef = doc(db, 'profiles', followerId);
+          const selfSnap = await getDoc(selfRef);
+          if (selfSnap.exists()) {
+            const curr =
+              typeof selfSnap.data().followingCount === 'number'
+                ? selfSnap.data().followingCount
+                : 0;
+            await updateDoc(selfRef, { followingCount: Math.max(0, curr - 1) });
+          }
+        })(),
+      ]);
+    }
+    return await getFollowCounts(followingId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `follows/${id}`);
+  }
+}
+
+export async function listFollowingIds(followerId: string): Promise<string[]> {
+  try {
+    const q = query(
+      collection(db, 'follows'),
+      where('followerId', '==', followerId),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapFollowDoc(d.id, d.data()).followingId).filter(Boolean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'follows');
+  }
+}
+
+export async function listFollowers(targetUid: string): Promise<ProfileRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'follows'),
+      where('followingId', '==', targetUid),
+      limit(100),
+    );
+    const snap = await getDocs(q);
+    const ids = snap.docs.map((d) => mapFollowDoc(d.id, d.data()).followerId);
+    return await getProfilesByIdsBatch(ids);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'follows');
+  }
+}
+
+export async function listFollowing(followerUid: string): Promise<ProfileRecord[]> {
+  const ids = await listFollowingIds(followerUid);
+  return await getProfilesByIdsBatch(ids);
+}
+
+export async function listReviewsByUser(userId: string, max = 20): Promise<ReviewRecord[]> {
+  try {
+    const q = query(collection(db, 'reviews'), where('userId', '==', userId), limit(max));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapReviewDoc(d.id, d.data()))
+      .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'reviews');
+  }
+}
+
+export async function listRatingsByUser(userId: string, max = 50): Promise<RatingRecord[]> {
+  try {
+    const q = query(collection(db, 'ratings'), where('userId', '==', userId), limit(max));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapRatingDoc(d.id, d.data()))
+      .sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function logActivity(input: {
+  userId: string;
+  type: ActivityType;
+  titleId: string;
+  titleName: string;
+  titleCoverUrl?: string | null;
+  metadata?: ActivityMetadata;
+}): Promise<void> {
+  if (!input.userId || !input.titleId) return;
+  try {
+    const cleanCover = sanitizeHttpUrl(input.titleCoverUrl ?? null);
+    const meta: Record<string, unknown> = {};
+    if (input.metadata?.score !== undefined) meta.score = input.metadata.score;
+    if (input.metadata?.contains_spoilers !== undefined) {
+      meta.contains_spoilers = Boolean(input.metadata.contains_spoilers);
+    }
+    if (input.metadata?.excerpt !== undefined) {
+      meta.excerpt = String(input.metadata.excerpt).trim().slice(0, 180);
+    }
+    if (input.metadata?.fromStatus !== undefined) {
+      meta.fromStatus = input.metadata.fromStatus;
+    }
+    if (input.metadata?.toStatus !== undefined) {
+      meta.toStatus = input.metadata.toStatus;
+    }
+    if (input.metadata?.chapter !== undefined) {
+      meta.chapter = Math.max(0, Math.floor(input.metadata.chapter));
+    }
+
+    const payload: Record<string, unknown> = {
+      userId: input.userId,
+      type: input.type,
+      titleId: input.titleId,
+      titleName: input.titleName.trim().slice(0, LIMITS.TITLE_MAX) || 'Untitled',
+      metadata: meta,
+      createdAt: serverTimestamp(),
+    };
+    if (cleanCover) {
+      payload.titleCoverUrl = cleanCover;
+    }
+    await setDoc(doc(collection(db, 'activities')), payload);
+  } catch (err) {
+    // Non-blocking: activity logging must never break core rating/review/library flows
+    console.warn('Activity log skipped:', err);
+  }
+}
+
+export async function listActivitiesForUser(
+  userId: string,
+  max = 25,
+): Promise<ActivityRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'activities'),
+      where('userId', '==', userId),
+      limit(Math.max(max, 40)),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapActivityDoc(d.id, d.data()))
+      .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
+      .slice(0, max);
+  } catch {
+    return [];
+  }
+}
+
+export async function listFeedActivities(
+  followingIds: string[],
+  pageSize = 20,
+  beforeDate: Date | null = null,
+): Promise<{ items: ActivityRecord[]; hasMore: boolean }> {
+  const uniqueIds = Array.from(new Set(followingIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return { items: [], hasMore: false };
+
+  const collected: ActivityRecord[] = [];
+  // Firestore `in` operator accepts up to 30 values per query
+  const chunkSize = 30;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    try {
+      const q = query(
+        collection(db, 'activities'),
+        where('userId', 'in', chunk),
+        limit(120),
+      );
+      const snap = await getDocs(q);
+      collected.push(...snap.docs.map((d) => mapActivityDoc(d.id, d.data())));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'activities');
+    }
+  }
+
+  const sorted = collected
+    .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
+    .filter((item) => {
+      if (!beforeDate || !item.createdAt) return true;
+      return item.createdAt.getTime() < beforeDate.getTime();
+    });
+
+  return {
+    items: sorted.slice(0, pageSize),
+    hasMore: sorted.length > pageSize,
+  };
+}
+
+export async function listCommunityActivities(
+  currentUserId: string,
+  followingIds: string[],
+  pageSize = 15,
+  beforeDate: Date | null = null,
+): Promise<{
+  items: ActivityRecord[];
+  actors: Record<string, ProfileRecord>;
+  hasMore: boolean;
+  nextCursor: Date | null;
+}> {
+  const followingSet = new Set(followingIds.filter(Boolean));
+  const collected: ActivityRecord[] = [];
+  const actors: Record<string, ProfileRecord> = {};
+  let cursor = beforeDate;
+  let reachedEnd = false;
+  // Fetch in bounded batches so we can fill a page even if some private-profile docs are filtered out
+  const batchLimit = Math.max(pageSize * 3, 45);
+  const maxRounds = 3;
+
+  try {
+    for (let round = 0; round < maxRounds && collected.length < pageSize + 1 && !reachedEnd; round++) {
+      const constraints = cursor
+        ? [
+            orderBy('createdAt', 'desc'),
+            where('createdAt', '<', Timestamp.fromDate(cursor)),
+            limit(batchLimit),
+          ]
+        : [orderBy('createdAt', 'desc'), limit(batchLimit)];
+
+      const snap = await getDocs(query(collection(db, 'activities'), ...constraints));
+      if (snap.empty) {
+        reachedEnd = true;
+        break;
+      }
+
+      const rawBatch = snap.docs
+        .map((d) => mapActivityDoc(d.id, d.data()))
+        .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+
+      const missingActorIds = Array.from(
+        new Set(rawBatch.map((item) => item.userId).filter((uid) => uid && !actors[uid])),
+      );
+      if (missingActorIds.length > 0) {
+        // Hydrate in chunks of 60 so large community batches never drop actor privacy checks
+        for (let i = 0; i < missingActorIds.length; i += 60) {
+          const profiles = await getProfilesByIdsBatch(missingActorIds.slice(i, i + 60));
+          for (const p of profiles) {
+            actors[p.id] = p;
+          }
+        }
+      }
+
+      for (const item of rawBatch) {
+        const actor = actors[item.userId];
+        const isAllowed =
+          item.userId === currentUserId ||
+          followingSet.has(item.userId) ||
+          (actor ? actor.isPublic : true);
+        if (isAllowed) {
+          collected.push(item);
+        }
+      }
+
+      const lastRaw = rawBatch[rawBatch.length - 1];
+      cursor = lastRaw?.createdAt ?? null;
+      if (snap.docs.length < batchLimit || !cursor) {
+        reachedEnd = true;
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'activities');
+  }
+
+  const pageItems = collected.slice(0, pageSize);
+  const lastReturned = pageItems[pageItems.length - 1];
+  const hasMore = collected.length > pageSize || !reachedEnd;
+
+  return {
+    items: pageItems,
+    actors,
+    hasMore,
+    nextCursor: lastReturned?.createdAt ?? cursor,
+  };
+}
 
 

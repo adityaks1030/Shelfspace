@@ -196,7 +196,7 @@
     },
     "Profile": {
       "title": "Profile",
-      "description": "Private user profile preferences without PII email/phone fields.",
+      "description": "Public reader profile metadata without PII email/phone fields.",
       "type": "object",
       "properties": {
         "id": {
@@ -212,6 +212,12 @@
           "maxLength": 40,
           "description": "Display handle chosen by the user."
         },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Lowercase normalized username for public profile lookups."
+        },
         "avatar_url": {
           "type": "string",
           "maxLength": 1000,
@@ -222,6 +228,22 @@
           "type": "string",
           "maxLength": 320,
           "description": "Optional short reader bio."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "When true (default), library and activity are visible to everyone; when false, hidden from non-followers."
+        },
+        "followersCount": {
+          "type": "integer",
+          "description": "Cached count of followers."
+        },
+        "followingCount": {
+          "type": "integer",
+          "description": "Cached count of users this profile follows."
+        },
+        "favoriteTitleIds": {
+          "type": "array",
+          "description": "Up to 5 favorite title document IDs pinned on the profile."
         },
         "created_at": {
           "type": "string",
@@ -402,6 +424,104 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["titleId", "source", "label", "text", "submittedBy", "approved", "createdAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Asymmetric follower relationship keyed deterministically by {followerId}_{followingId}.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "followingId", "createdAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Reader activity event powering public profile activity lists and the /activity feed.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["rated", "reviewed", "status_changed", "progress_updated", "completed"] },
+        "titleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titleName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "titleCoverUrl": { "type": "string", "maxLength": 1000, "pattern": "^https?://.+" },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "titleId", "titleName", "metadata", "createdAt"]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "Community, friends, or private reading challenge with target type, goal count, and date range.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "targetType": { "type": "string", "enum": ["titles_read", "chapters_read", "specific_type", "specific_genre"] },
+        "targetCount": { "type": "integer" },
+        "metadata": { "type": "object" },
+        "startDate": { "type": "string", "format": "date-time" },
+        "endDate": { "type": "string", "format": "date-time" },
+        "visibility": { "type": "string", "enum": ["public", "friends", "private"] },
+        "participantIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "targetType", "targetCount", "startDate", "endDate", "visibility", "participantIds", "createdAt"]
+    },
+    "ChallengeParticipant": {
+      "title": "ChallengeParticipant",
+      "description": "Per-user challenge progress keyed deterministically by {challengeId}_{userId}.",
+      "type": "object",
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "progress": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["challengeId", "userId", "joinedAt", "progress", "completed"]
+    },
+    "Badge": {
+      "title": "Badge",
+      "description": "Standard achievement badge definition seeded by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "condition": { "type": "string", "minLength": 1, "maxLength": 120 }
+      },
+      "required": ["id", "name", "description", "icon", "condition"]
+    },
+    "UserBadge": {
+      "title": "UserBadge",
+      "description": "Badge earned by a user keyed deterministically by {userId}_{badgeId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "badgeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "earnedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "badgeId", "earnedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification delivered to a specific recipient userId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["follow", "review_like", "review_reply", "challenge_update", "badge_earned", "friend_activity"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "link": { "type": "string", "maxLength": 200 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "message", "link", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -411,7 +531,7 @@
     },
     "/profiles/{userId}": {
       "schema": { "$ref": "#/entities/Profile" },
-      "description": "Private reader profile metadata keyed by Firebase Auth UID (no PII email/phone stored)."
+      "description": "Public reader profile metadata keyed by Firebase Auth UID (no PII email/phone stored)."
     },
     "/user_library/{entryId}": {
       "schema": { "$ref": "#/entities/UserLibraryEntry" },
@@ -444,6 +564,34 @@
     "/external_discussions/{noteId}": {
       "schema": { "$ref": "#/entities/ExternalDiscussion" },
       "description": "Separate overall/external discussion notes tagged with source=external."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Asymmetric follow edges keyed deterministically by {followerId}_{followingId}."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Reader activity events for followed-users feed and public profile timelines."
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/Challenge" },
+      "description": "Reading challenges with visibility controls and participant lists."
+    },
+    "/challenge_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/ChallengeParticipant" },
+      "description": "Participant progress records keyed by {challengeId}_{userId}."
+    },
+    "/badges/{badgeId}": {
+      "schema": { "$ref": "#/entities/Badge" },
+      "description": "Standard badge catalog seeded by admin."
+    },
+    "/user_badges/{docId}": {
+      "schema": { "$ref": "#/entities/UserBadge" },
+      "description": "Earned badges per user keyed by {userId}_{badgeId}."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app user notifications readable and updatable only by recipient."
     }
   }
 }

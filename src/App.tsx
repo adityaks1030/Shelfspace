@@ -14,6 +14,12 @@ import { ImportPage } from './pages/ImportPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { StatsPage } from './pages/StatsPage';
 import { ModerationPage } from './pages/ModerationPage';
+import { ActivityPage } from './pages/ActivityPage';
+import { PublicProfilePage } from './pages/PublicProfilePage';
+import { ChallengesPage } from './pages/ChallengesPage';
+import { ChallengeDetailPage } from './pages/ChallengeDetailPage';
+import { LeaderboardsPage } from './pages/LeaderboardsPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -58,6 +64,27 @@ function AnimatedRoutes() {
             </AuthGuard>
           }
         />
+        <Route
+          path="/activity"
+          element={
+            <AuthGuard>
+              <ActivityPage />
+            </AuthGuard>
+          }
+        />
+        <Route path="/challenges" element={<ChallengesPage />} />
+        <Route path="/challenges/:id" element={<ChallengeDetailPage />} />
+        <Route path="/leaderboards" element={<LeaderboardsPage />} />
+        <Route
+          path="/notifications"
+          element={
+            <AuthGuard>
+              <NotificationsPage />
+            </AuthGuard>
+          }
+        />
+        <Route path="/u/:identifier" element={<PublicProfilePage />} />
+        <Route path="/profile/:userId" element={<PublicProfilePage />} />
         <Route
           path="/profile"
           element={

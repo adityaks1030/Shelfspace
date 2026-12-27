@@ -180,12 +180,128 @@ service cloud.firestore {
 
     function isValidProfile(data) {
       return data.keys().hasAll(['id', 'username', 'created_at'])
-        && data.keys().hasOnly(['id', 'username', 'avatar_url', 'bio', 'created_at'])
+        && data.keys().hasOnly([
+          'id', 'username', 'usernameLower', 'avatar_url', 'bio',
+          'isPublic', 'followersCount', 'followingCount', 'favoriteTitleIds', 'created_at'
+        ])
         && isValidId(data.id)
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 40
+        && isOptionalString(data, 'usernameLower', 40)
         && isOptionalHttpUrl(data, 'avatar_url')
         && isOptionalString(data, 'bio', 320)
+        && (!('isPublic' in data) || data.isPublic is bool)
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 1000000))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 1000000))
+        && (!('favoriteTitleIds' in data) || (data.favoriteTitleIds is list && data.favoriteTitleIds.size() <= 5 && (data.favoriteTitleIds.size() == 0 || isValidId(data.favoriteTitleIds[0]))))
         && data.created_at is timestamp;
+    }
+
+    function safeCount(data, key) {
+      return (key in data && data[key] is int) ? data[key] : 0;
+    }
+
+    function isProfilePublic(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid))
+        && (!('isPublic' in get(/databases/$(database)/documents/profiles/$(uid)).data)
+          || get(/databases/$(database)/documents/profiles/$(uid)).data.isPublic == true);
+    }
+
+    function isFollowingUser(followerUid, targetUid) {
+      return exists(/databases/$(database)/documents/follows/$(followerUid + '_' + targetUid));
+    }
+
+    function isValidFollow(data) {
+      return data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
+        && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
+        && isValidId(data.followerId)
+        && isValidId(data.followingId)
+        && data.followerId != data.followingId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['userId', 'type', 'titleId', 'titleName', 'metadata', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'titleId', 'titleName', 'titleCoverUrl', 'metadata', 'createdAt'])
+        && isValidId(data.userId)
+        && data.type in ['rated', 'reviewed', 'status_changed', 'progress_updated', 'completed']
+        && isValidId(data.titleId)
+        && data.titleName is string && data.titleName.size() >= 1 && data.titleName.size() <= 200
+        && isOptionalHttpUrl(data, 'titleCoverUrl')
+        && data.metadata is map && data.metadata.size() <= 10
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChallenge(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'targetType', 'targetCount',
+          'startDate', 'endDate', 'visibility', 'participantIds', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'description', 'targetType', 'targetCount',
+          'metadata', 'startDate', 'endDate', 'visibility', 'participantIds', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isOptionalString(data, 'description', 1000)
+        && data.targetType in ['titles_read', 'chapters_read', 'specific_type', 'specific_genre']
+        && data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 100000
+        && (!('metadata' in data) || data.metadata == null || (data.metadata is map && data.metadata.size() <= 5))
+        && data.startDate is timestamp
+        && data.endDate is timestamp
+        && data.visibility in ['public', 'friends', 'private']
+        && data.participantIds is list && data.participantIds.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isOnlySelfParticipantToggle() {
+      let added = incoming().participantIds.toSet().difference(existing().participantIds.toSet());
+      let removed = existing().participantIds.toSet().difference(incoming().participantIds.toSet());
+      return incoming().diff(existing()).affectedKeys().hasOnly(['participantIds'])
+        && (
+          (added.size() == 1 && removed.size() == 0 && added.hasOnly([request.auth.uid]))
+          || (added.size() == 0 && removed.size() == 1 && removed.hasOnly([request.auth.uid]))
+        );
+    }
+
+    function isValidChallengeParticipant(data) {
+      return data.keys().hasAll(['challengeId', 'userId', 'joinedAt', 'progress', 'completed'])
+        && data.keys().hasOnly(['challengeId', 'userId', 'joinedAt', 'progress', 'completed', 'completedAt'])
+        && isValidId(data.challengeId)
+        && isValidId(data.userId)
+        && data.joinedAt is timestamp
+        && data.progress is int && data.progress >= 0 && data.progress <= 1000000
+        && data.completed is bool
+        && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp);
+    }
+
+    function isValidBadge(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'icon', 'condition'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'icon', 'condition'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 40
+        && data.condition is string && data.condition.size() >= 1 && data.condition.size() <= 120;
+    }
+
+    function isValidUserBadge(data) {
+      return data.keys().hasAll(['userId', 'badgeId', 'earnedAt'])
+        && data.keys().hasOnly(['userId', 'badgeId', 'earnedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.badgeId)
+        && data.earnedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'type', 'title', 'message', 'link', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'title', 'message', 'link', 'read', 'createdAt'])
+        && isValidId(data.userId)
+        && data.type in ['follow', 'review_like', 'review_reply', 'challenge_update', 'badge_earned', 'friend_activity']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
+        && data.link is string && data.link.size() <= 200
+        && data.read is bool
+        && data.createdAt is timestamp;
     }
 
     function isValidLibraryEntry(data) {
@@ -321,37 +437,65 @@ service cloud.firestore {
 
     // --- Collection: /profiles ---
     match /profiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if false;
+      allow get: if isValidId(userId);
+      allow list: if true;
       allow create: if isSignedIn()
-        && isEmailVerified()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidProfile(incoming())
         && incoming().id == request.auth.uid
+        && (!('followersCount' in incoming()) || incoming().followersCount == 0)
+        && (!('followingCount' in incoming()) || incoming().followingCount == 0)
         && incoming().created_at == request.time;
       allow update: if isSignedIn()
-        && isEmailVerified()
         && isValidId(userId)
-        && request.auth.uid == userId
         && isValidProfile(incoming())
-        && existing().id == request.auth.uid
         && incoming().id == existing().id
         && incoming().created_at == existing().created_at
-        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatar_url', 'bio']);
+        && (
+          (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'usernameLower', 'avatar_url', 'bio', 'isPublic', 'favoriteTitleIds'
+            ])
+          )
+          || (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount'])
+            && incoming().followingCount >= safeCount(existing(), 'followingCount') - 1
+            && incoming().followingCount <= safeCount(existing(), 'followingCount') + 1
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount'])
+            && incoming().followersCount >= safeCount(existing(), 'followersCount') - 1
+            && incoming().followersCount <= safeCount(existing(), 'followersCount') + 1
+          )
+        );
       allow delete: if false;
     }
 
     // --- Collection: /user_library ---
     match /user_library/{entryId} {
-      allow get: if isSignedIn()
-        && isValidId(entryId)
+      allow get: if isValidId(entryId)
         && (
-          (resource == null && entryId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
-          || (resource != null && resource.data.user_id == request.auth.uid)
+          (resource == null && isSignedIn() && entryId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+          || (
+            resource != null && (
+              (isSignedIn() && resource.data.user_id == request.auth.uid)
+              || isCatalogAdmin()
+              || isProfilePublic(resource.data.user_id)
+              || (isSignedIn() && isFollowingUser(request.auth.uid, resource.data.user_id))
+            )
+          )
         );
-      allow list: if isSignedIn()
-        && resource.data.user_id == request.auth.uid;
+      allow list: if isProfilePublic(resource.data.user_id)
+        || (
+          isSignedIn() && (
+            isCatalogAdmin()
+            || resource.data.user_id == request.auth.uid
+            || isFollowingUser(request.auth.uid, resource.data.user_id)
+          )
+        );
       allow create: if isSignedIn()
         && isEmailVerified()
         && isValidId(entryId)
@@ -532,6 +676,139 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(noteId)
         && (existing().submittedBy == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /follows ---
+    match /follows/{followId} {
+      allow get: if isValidId(followId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(followId)
+        && isValidFollow(incoming())
+        && incoming().followerId == request.auth.uid
+        && followId == incoming().followerId + '_' + incoming().followingId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(followId)
+        && existing().followerId == request.auth.uid;
+    }
+
+    // --- Collection: /activities ---
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId);
+      allow list: if isSignedIn() || isProfilePublic(resource.data.userId);
+      allow create: if isSignedIn()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(activityId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /challenges ---
+    match /challenges/{challengeId} {
+      allow get: if isValidId(challengeId)
+        && (
+          resource.data.visibility == 'public'
+          || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+          || (isSignedIn() && request.auth.uid in resource.data.participantIds)
+          || (isSignedIn() && resource.data.visibility == 'friends' && isFollowingUser(request.auth.uid, resource.data.ownerId))
+          || isCatalogAdmin()
+        );
+      allow list: if resource.data.visibility == 'public'
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || (isSignedIn() && request.auth.uid in resource.data.participantIds)
+        || (isSignedIn() && resource.data.visibility == 'friends')
+        || isCatalogAdmin();
+      allow create: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().participantIds.size() <= 1
+        && (incoming().participantIds.size() == 0 || incoming().participantIds[0] == request.auth.uid);
+      allow update: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          existing().ownerId == request.auth.uid
+          || isCatalogAdmin()
+          || isOnlySelfParticipantToggle()
+        );
+      allow delete: if isSignedIn()
+        && isValidId(challengeId)
+        && (existing().ownerId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /challenge_participants ---
+    match /challenge_participants/{participantId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(participantId)
+        && isValidChallengeParticipant(incoming())
+        && incoming().userId == request.auth.uid
+        && participantId == incoming().challengeId + '_' + incoming().userId
+        && incoming().joinedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(participantId)
+        && isValidChallengeParticipant(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().challengeId == existing().challengeId
+        && incoming().joinedAt == existing().joinedAt;
+      allow delete: if isSignedIn()
+        && isValidId(participantId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /badges ---
+    match /badges/{badgeId} {
+      allow get, list: if true;
+      allow create, update: if isCatalogAdmin()
+        && isValidId(badgeId)
+        && isValidBadge(incoming());
+      allow delete: if isCatalogAdmin() && isValidId(badgeId);
+    }
+
+    // --- Collection: /user_badges ---
+    match /user_badges/{docId} {
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && isValidUserBadge(incoming())
+        && incoming().userId == request.auth.uid
+        && docId == incoming().userId + '_' + incoming().badgeId
+        && incoming().earnedAt == request.time;
+      allow update: if false;
+      allow delete: if isCatalogAdmin();
+    }
+
+    // --- Collection: /notifications ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && existing().userId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isSignedIn()
+        && isValidId(notificationId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
     }
   }
 }

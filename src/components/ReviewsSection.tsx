@@ -27,11 +27,14 @@ import {
   listRepliesForReview,
   listReviewsForTitle,
   listUserReviewLikes,
+  logActivity,
   toggleReviewLike,
 } from '../lib/data';
+import { checkAndAwardBadges, createNotification } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   ADMIN_EMAIL,
+  getInitials,
   LIMITS,
   sanitizeHttpUrl,
   type ExternalDiscussionRecord,
@@ -151,13 +154,26 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
 
     setSubmittingReview(true);
     try {
+      const cleanText = reviewText.trim();
       await createReview({
         userId: user.uid,
         titleId: title.id,
         authorName: displayName,
-        text: reviewText.trim(),
+        text: cleanText,
         contains_spoilers: containsSpoilers,
       });
+      void logActivity({
+        userId: user.uid,
+        type: 'reviewed',
+        titleId: title.id,
+        titleName: title.title,
+        titleCoverUrl: title.cover_url,
+        metadata: {
+          contains_spoilers: containsSpoilers,
+          excerpt: containsSpoilers ? '' : cleanText.slice(0, 140),
+        },
+      });
+      void checkAndAwardBadges(user.uid);
       setReviewText('');
       setContainsSpoilers(false);
       setWriteOpen(false);
@@ -203,6 +219,15 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
           r.id === review.id ? { ...r, likesCount: res.likesCount } : r,
         ),
       );
+      if (res.liked && review.userId !== user.uid) {
+        void createNotification({
+          userId: review.userId,
+          type: 'review_like',
+          title: 'Review liked',
+          message: `${displayName} liked your review on "${title.title}".`,
+          link: `/titles/${encodeURIComponent(title.id)}`,
+        });
+      }
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not update like.'), 'error');
     } finally {
@@ -256,6 +281,15 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
           r.id === review.id ? { ...r, replyCount: res.replyCount } : r,
         ),
       );
+      if (review.userId !== user.uid) {
+        void createNotification({
+          userId: review.userId,
+          type: 'review_reply',
+          title: 'New reply on your review',
+          message: `${displayName} replied to your review on "${title.title}".`,
+          link: `/titles/${encodeURIComponent(title.id)}`,
+        });
+      }
       showToast('Reply added.');
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not post reply.'), 'error');
@@ -470,9 +504,17 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold text-[#F5F5F7]">
-                        {review.authorName}
-                      </span>
+                      <Link
+                        to={`/u/${encodeURIComponent(review.userId)}`}
+                        className="inline-flex items-center gap-2 group"
+                      >
+                        <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#312E81] flex items-center justify-center text-[10px] font-semibold text-white border border-[#8B5CF6]/40">
+                          {getInitials(review.authorName)}
+                        </span>
+                        <span className="font-semibold text-[#F5F5F7] group-hover:text-[#C4B5FD] transition-colors">
+                          {review.authorName}
+                        </span>
+                      </Link>
                       <span className="text-[#6B7280]">
                         {formatDateShort(review.createdAt)}
                       </span>
@@ -585,9 +627,17 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
-                                    <span className="font-semibold text-[#F5F5F7]">
-                                      {reply.authorName}
-                                    </span>
+                                    <Link
+                                      to={`/u/${encodeURIComponent(reply.userId)}`}
+                                      className="inline-flex items-center gap-1.5 group"
+                                    >
+                                      <span className="h-5 w-5 rounded-full bg-gradient-to-br from-[#7C3AED]/80 to-[#312E81] flex items-center justify-center text-[9px] font-semibold text-white">
+                                        {getInitials(reply.authorName)}
+                                      </span>
+                                      <span className="font-semibold text-[#F5F5F7] group-hover:text-[#C4B5FD] transition-colors">
+                                        {reply.authorName}
+                                      </span>
+                                    </Link>
                                     <span className="text-[#6B7280]">
                                       {formatDateShort(reply.createdAt)}
                                     </span>
