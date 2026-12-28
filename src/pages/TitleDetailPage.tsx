@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Bell,
+  BellRing,
   BookOpen,
   ChevronDown,
+  Clapperboard,
   Heart,
+  ImagePlus,
+  Loader2,
   PencilLine,
   Plus,
   Tags,
@@ -15,11 +21,13 @@ import { CoverImage, getCoverTheme } from '../components/CoverImage';
 import { CornerStatusBadge, StatusBadge, TypeBadge } from '../components/Badges';
 import { ProgressBar } from '../components/ProgressBar';
 import { EmptyState } from '../components/EmptyState';
+import { Modal } from '../components/Modal';
 import { DiscoveryShelf } from '../components/DiscoveryShelf';
 import {
   CharacterGallerySection,
   RelatedTitlesSection,
   SuggestGenreFixModal,
+  SuggestHiatusModal,
   SuggestUpdateModal,
   WhereToReadSection,
 } from '../components/TitleExtras';
@@ -40,12 +48,23 @@ import {
   updateProfile,
   type FormatRelatedShelves,
 } from '../lib/data';
+import { listAdaptationsForTitle } from '../lib/phase4a';
+import {
+  followTitle,
+  isFollowingTitle,
+  scoreTitleSimilarity,
+  unfollowTitle,
+} from '../lib/phase4b';
 import { checkAndAwardBadges, recomputeUserChallengesProgress } from '../lib/social3c';
+import { updateTitleCoverUrl } from '../lib/coverBackfill';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   ADMIN_EMAIL,
+  formatAdaptationStatus,
+  formatAdaptationType,
   LIMITS,
   READING_STATUSES,
+  type AdaptationRecord,
   type LibraryEntryRecord,
   type ReadingStatus,
   type TitleRecord,
@@ -57,6 +76,8 @@ export function TitleDetailPage() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [followingTitle, setFollowingTitle] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
 
   const [title, setTitle] = useState<TitleRecord | null>(null);
   const [entry, setEntry] = useState<LibraryEntryRecord | null>(null);
@@ -72,15 +93,26 @@ export function TitleDetailPage() {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [suggestModalOpen, setSuggestModalOpen] = useState(false);
   const [genreFixOpen, setGenreFixOpen] = useState(false);
+  const [hiatusModalOpen, setHiatusModalOpen] = useState(false);
+  const [editCoverOpen, setEditCoverOpen] = useState(false);
+  const [coverUrlDraft, setCoverUrlDraft] = useState('');
+  const [coverSaving, setCoverSaving] = useState(false);
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [adaptations, setAdaptations] = useState<AdaptationRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [chapterDraft, setChapterDraft] = useState('0');
   const [totalDraft, setTotalDraft] = useState('');
 
+  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
   const canEditMetadata = Boolean(
     user?.emailVerified &&
       title &&
       (user.email === ADMIN_EMAIL || title.created_by === user.uid),
   );
+
+  useEffect(() => {
+    setBackdropFailed(false);
+  }, [title?.cover_url]);
 
   const loadData = useCallback(async () => {
     if (!id) {
@@ -99,7 +131,7 @@ export function TitleDetailPage() {
       }
       setTitle(record);
 
-      const [relatedRes, shelvesRes, libEntry] = await Promise.all([
+      const [relatedRes, shelvesRes, libEntry, titleAdaptations, isFollowed] = await Promise.all([
         record.related_title_ids.length > 0
           ? getTitlesByIds(record.related_title_ids).catch(() => [])
           : Promise.resolve([]),
@@ -111,11 +143,15 @@ export function TitleDetailPage() {
             }))
           : Promise.resolve({ manga: [], manhwa: [], novel: [] }),
         user ? getLibraryEntry(user.uid, id) : Promise.resolve(null),
+        listAdaptationsForTitle(record.id).catch(() => []),
+        user ? isFollowingTitle(user.uid, record.id).catch(() => false) : Promise.resolve(false),
       ]);
 
       setRelatedTitles(relatedRes);
       setRelatedShelves(shelvesRes);
       setEntry(libEntry);
+      setAdaptations(titleAdaptations);
+      setFollowingTitle(isFollowed);
       if (libEntry) {
         setChapterDraft(String(libEntry.current_chapter));
         setTotalDraft(libEntry.total_chapters ? String(libEntry.total_chapters) : '');
@@ -356,12 +392,13 @@ export function TitleDetailPage() {
           className="pointer-events-none absolute inset-0"
           style={{ backgroundImage: theme.glow }}
         />
-        {title.cover_url && (
+        {title.cover_url && !backdropFailed && (
           <img
             src={title.cover_url}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
+            onError={() => setBackdropFailed(true)}
             className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 blur-3xl scale-110"
           />
         )}
@@ -380,14 +417,29 @@ export function TitleDetailPage() {
               Back to Discover
             </Link>
 
-            <button
-              type="button"
-              onClick={() => setSuggestModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <PencilLine className="w-3.5 h-3.5 text-[#A78BFA]" />
-              Edit / Suggest Update
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoverUrlDraft(title.cover_url ?? '');
+                    setEditCoverOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30]/90 hover:bg-[#272342] border border-[#7C3AED]/40 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  Edit Cover URL
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSuggestModalOpen(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <PencilLine className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Edit / Suggest Update
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] lg:grid-cols-[310px_1fr] gap-8 lg:gap-12 items-start">
@@ -431,6 +483,50 @@ export function TitleDetailPage() {
                   >
                     <Heart className={`w-3.5 h-3.5 ${isFavorite ? 'fill-rose-400 text-rose-400' : ''}`} />
                     {isFavorite ? 'Favorited' : 'Favorite'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={followBusy}
+                    onClick={() => {
+                      if (!user) {
+                        navigate('/login', { state: { from: `/titles/${id}` } });
+                        return;
+                      }
+                      if (!title) return;
+                      setFollowBusy(true);
+                      const action = followingTitle
+                        ? unfollowTitle(user.uid, title.id)
+                        : followTitle(user.uid, title.id);
+                      void action
+                        .then(() => {
+                          setFollowingTitle((prev) => {
+                            const next = !prev;
+                            showToast(
+                              next
+                                ? `Following "${title.title}" for updates.`
+                                : `Stopped following "${title.title}".`,
+                              'info',
+                            );
+                            return next;
+                          });
+                        })
+                        .catch((err) => {
+                          showToast(extractFriendlyError(err, 'Could not update alert preference.'), 'error');
+                        })
+                        .finally(() => setFollowBusy(false));
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
+                      followingTitle
+                        ? 'bg-[var(--accent)]/15 border-[var(--accent)]/60 text-[var(--accent-soft)]'
+                        : 'bg-[#0A0A0F]/65 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[var(--accent)]/50'
+                    }`}
+                  >
+                    {followingTitle ? (
+                      <BellRing className="w-3.5 h-3.5" />
+                    ) : (
+                      <Bell className="w-3.5 h-3.5" />
+                    )}
+                    {followingTitle ? 'Following updates' : 'Follow for updates'}
                   </button>
                 </div>
               </div>
@@ -481,6 +577,132 @@ export function TitleDetailPage() {
                   setTitle((curr) => (curr ? { ...curr, ...patch } : curr))
                 }
               />
+
+              {/* Hiatus / Discontinued Banner */}
+              {(title.status === 'Hiatus' || title.status === 'Discontinued') && (
+                <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 text-sm font-semibold text-amber-200">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      {title.status === 'Discontinued'
+                        ? 'Publication Discontinued'
+                        : 'Currently on Hiatus'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHiatusModalOpen(true)}
+                      className="text-xs font-medium text-amber-100/90 hover:text-white underline underline-offset-2 cursor-pointer"
+                    >
+                      Report hiatus / delay
+                    </button>
+                  </div>
+                  {(title.hiatusReason ||
+                    title.hiatusStartDate ||
+                    title.expectedReturnDate ||
+                    title.delayNote) ? (
+                    <div className="space-y-1 text-xs text-amber-100/90 leading-relaxed">
+                      {title.hiatusReason && (
+                        <p>
+                          <span className="text-amber-300/90 font-medium">Reason:</span>{' '}
+                          {title.hiatusReason}
+                        </p>
+                      )}
+                      {(title.hiatusStartDate || title.expectedReturnDate) && (
+                        <p className="flex flex-wrap gap-x-4 gap-y-0.5">
+                          {title.hiatusStartDate && (
+                            <span>
+                              <span className="text-amber-300/90 font-medium">Started:</span>{' '}
+                              {title.hiatusStartDate}
+                            </span>
+                          )}
+                          {title.expectedReturnDate && (
+                            <span>
+                              <span className="text-amber-300/90 font-medium">
+                                Expected return:
+                              </span>{' '}
+                              {title.expectedReturnDate}
+                            </span>
+                          )}
+                        </p>
+                      )}
+                      {title.delayNote && (
+                        <p className="text-amber-100/80">{title.delayNote}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-amber-100/75">
+                      No additional hiatus schedule details yet. Know an update? Submit a
+                      report for review.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Adaptation Box */}
+              {(adaptations.length > 0 || title.adaptationStatus !== 'none') && (
+                <div className="rounded-2xl glass-surface border border-[#7C3AED]/30 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#F5F5F7]">
+                      <Clapperboard className="w-4 h-4 text-[#A78BFA]" />
+                      Adaptation
+                    </div>
+                    <Link
+                      to="/adaptations"
+                      className="text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] transition-colors"
+                    >
+                      View all adaptations →
+                    </Link>
+                  </div>
+                  {adaptations.length > 0 ? (
+                    <div className="space-y-2">
+                      {adaptations.map((a) => (
+                        <div
+                          key={a.id}
+                          className="rounded-xl bg-[#0A0A0F]/65 border border-[#26263A] px-3.5 py-2.5 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-[#F5F5F7]">
+                              {a.adaptedTitleName}
+                            </span>
+                            <span className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-[#1C1A30] border border-[#7C3AED]/30 text-[#C4B5FD]">
+                              {formatAdaptationType(a.adaptationType)}
+                            </span>
+                            <span className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-[#14141F] border border-[#26263A] text-[#D1D5DB]">
+                              {formatAdaptationStatus(a.status)}
+                            </span>
+                          </div>
+                          {(a.releaseDate || a.studioOrProducer) && (
+                            <p className="text-xs text-[#9CA3AF]">
+                              {[a.studioOrProducer, a.releaseDate].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {a.notes && (
+                            <p className="text-xs text-[#D1D5DB]/80 leading-relaxed">
+                              {a.notes}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[#D1D5DB] space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {title.adaptationType && (
+                          <span className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-[#1C1A30] border border-[#7C3AED]/30 text-[#C4B5FD]">
+                            {formatAdaptationType(title.adaptationType)}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-[#14141F] border border-[#26263A] text-[#D1D5DB]">
+                          {formatAdaptationStatus(title.adaptationStatus)}
+                        </span>
+                      </div>
+                      {title.adaptationNote && (
+                        <p className="text-[#9CA3AF] leading-relaxed">{title.adaptationNote}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Library Tracking Panel */}
               <div className="rounded-2xl glass-elevated p-5 space-y-5">
@@ -639,6 +861,19 @@ export function TitleDetailPage() {
               </div>
 
               <WhereToReadSection title={title} />
+
+              {title.status !== 'Hiatus' && title.status !== 'Discontinued' && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setHiatusModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9CA3AF] hover:text-amber-200 transition-colors cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Report hiatus / delay
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -698,7 +933,13 @@ export function TitleDetailPage() {
             key={shelf.key}
             title={shelf.heading}
             subtitle={shelf.subtitle}
-            items={shelf.items}
+            items={[...shelf.items]
+              .map((candidate) => {
+                const sim = scoreTitleSimilarity(title, candidate);
+                return { item: candidate, reason: sim.reason, score: sim.score };
+              })
+              .sort((a, b) => b.score - a.score)
+              .map(({ item, reason }) => ({ item, reason }))}
           />
         ))}
       </div>
@@ -714,6 +955,97 @@ export function TitleDetailPage() {
         onClose={() => setGenreFixOpen(false)}
         title={title}
       />
+
+      <SuggestHiatusModal
+        open={hiatusModalOpen}
+        onClose={() => setHiatusModalOpen(false)}
+        title={title}
+      />
+
+      {isAdmin && (
+        <Modal
+          open={editCoverOpen}
+          onClose={() => {
+            if (!coverSaving) setEditCoverOpen(false);
+          }}
+          title="Edit Cover URL"
+        >
+          <div className="space-y-4">
+            <div className="flex items-start gap-4">
+              <div className="w-24 shrink-0 rounded-xl overflow-hidden border border-[#26263A]">
+                <CoverImage
+                  src={coverUrlDraft.trim() || null}
+                  title={title.title}
+                  author={title.author}
+                  type={title.type}
+                  size="sm"
+                />
+              </div>
+              <div className="flex-1 min-w-0 space-y-2">
+                <label
+                  htmlFor="detail-cover-url"
+                  className="block text-xs font-medium text-[#D1D5DB]"
+                >
+                  Custom Cover Image URL
+                </label>
+                <input
+                  id="detail-cover-url"
+                  type="url"
+                  value={coverUrlDraft}
+                  onChange={(e) => setCoverUrlDraft(e.target.value)}
+                  placeholder="https://s4.anilist.co/file/anilistcdn/media/..."
+                  className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+                />
+                <p className="text-[11px] text-[#9CA3AF]">
+                  Paste an <span className="font-mono">http://</span> or{' '}
+                  <span className="font-mono">https://</span> image URL, or leave blank to use the
+                  gradient placeholder.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={coverSaving}
+                onClick={() => setEditCoverOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={coverSaving}
+                onClick={async () => {
+                  setCoverSaving(true);
+                  try {
+                    const saved = await updateTitleCoverUrl(title.id, coverUrlDraft);
+                    setTitle((curr) => (curr ? { ...curr, cover_url: saved } : curr));
+                    setBackdropFailed(false);
+                    setEditCoverOpen(false);
+                    showToast(
+                      saved
+                        ? `Updated cover URL for "${title.title}".`
+                        : `Cleared cover URL for "${title.title}".`,
+                    );
+                  } catch (err) {
+                    showToast(
+                      extractFriendlyError(err, 'Could not update cover URL.'),
+                      'error',
+                    );
+                  } finally {
+                    setCoverSaving(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {coverSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Cover URL
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </MotionPage>
   );
 }

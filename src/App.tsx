@@ -20,6 +20,9 @@ import { ChallengesPage } from './pages/ChallengesPage';
 import { ChallengeDetailPage } from './pages/ChallengeDetailPage';
 import { LeaderboardsPage } from './pages/LeaderboardsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { AdaptationsPage } from './pages/AdaptationsPage';
+import { CalendarPage } from './pages/CalendarPage';
+import { DiaryPage } from './pages/DiaryPage';
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -37,6 +40,14 @@ function AnimatedRoutes() {
           element={
             <AuthGuard>
               <LibraryPage />
+            </AuthGuard>
+          }
+        />
+        <Route
+          path="/diary"
+          element={
+            <AuthGuard>
+              <DiaryPage />
             </AuthGuard>
           }
         />
@@ -64,6 +75,7 @@ function AnimatedRoutes() {
             </AuthGuard>
           }
         />
+        <Route path="/mod" element={<Navigate to="/moderation" replace />} />
         <Route
           path="/activity"
           element={
@@ -72,6 +84,8 @@ function AnimatedRoutes() {
             </AuthGuard>
           }
         />
+        <Route path="/adaptations" element={<AdaptationsPage />} />
+        <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/challenges" element={<ChallengesPage />} />
         <Route path="/challenges/:id" element={<ChallengeDetailPage />} />
         <Route path="/leaderboards" element={<LeaderboardsPage />} />

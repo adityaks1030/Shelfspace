@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatTitleType, getInitials, sanitizeHttpUrl, type TitleType } from '../types/readspace';
 
 interface CoverTheme {
@@ -114,6 +114,9 @@ export function CoverImage({
 }: CoverImageProps) {
   const [failed, setFailed] = useState(false);
   const safeUrl = sanitizeHttpUrl(src);
+  useEffect(() => {
+    setFailed(false);
+  }, [safeUrl]);
   const showImage = Boolean(safeUrl) && !failed;
   const theme = getCoverTheme(title);
   const initials = getInitials(title || 'RS');

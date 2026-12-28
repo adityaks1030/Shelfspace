@@ -3,6 +3,9 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  BookText,
+  CalendarDays,
+  Clapperboard,
   Compass,
   LogOut,
   ShieldCheck,
@@ -27,8 +30,11 @@ const MOBILE_NAV_LINKS = [
 const DESKTOP_NAV_LINKS = [
   { to: '/browse', label: 'Browse', icon: Compass },
   { to: '/library', label: 'Library', icon: BookOpen },
+  { to: '/diary', label: 'Diary', icon: BookText },
   { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/challenges', label: 'Challenges', icon: Trophy },
+  { to: '/adaptations', label: 'Adaptations', icon: Clapperboard },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/import', label: 'Import', icon: Upload },
   { to: '/stats', label: 'Stats', icon: BarChart3 },
   { to: '/profile', label: 'Profile', icon: User },
@@ -63,8 +69,8 @@ export function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 h-14 md:h-16 bg-[#0A0A0F]/82 backdrop-blur-xl border-b border-[#7C3AED]/20">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 md:gap-6">
+      <header className="sticky top-0 z-40 h-14 md:h-16 bg-[#0A0A0F]/82 backdrop-blur-xl border-b border-[var(--accent)]/25">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 md:gap-4">
           {/* Zone 1: Single-line brand wordmark */}
           <Link
             to="/"
@@ -75,7 +81,7 @@ export function Navbar() {
 
           {/* Zone 2: Clean single-line navigation links */}
           <nav
-            className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium"
+            className="hidden md:flex items-center gap-2.5 lg:gap-4 text-[12px] lg:text-[13px] font-medium overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
             {DESKTOP_NAV_LINKS.map(({ to, label }) => {
@@ -92,7 +98,7 @@ export function Navbar() {
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-0 -bottom-[19px] h-[2px] bg-[#7C3AED]"
+                      className="absolute inset-x-0 -bottom-[19px] h-[2px] accent-bg"
                     />
                   )}
                 </Link>
@@ -112,7 +118,7 @@ export function Navbar() {
                 {location.pathname === '/moderation' && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[19px] h-[2px] bg-[#7C3AED]"
+                    className="absolute inset-x-0 -bottom-[19px] h-[2px] accent-bg"
                   />
                 )}
               </Link>
@@ -121,6 +127,13 @@ export function Navbar() {
 
           {/* Zone 3: Quick actions + primary auth button */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <Link
+              to="/diary"
+              aria-label="Reading diary"
+              className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#14141F] hover:bg-[#1B1B29] border border-[#26263A] text-[#D1D5DB] hover:text-white transition-colors"
+            >
+              <BookText className="w-4 h-4" />
+            </Link>
             <Link
               to="/challenges"
               aria-label="Reading challenges"
@@ -141,7 +154,7 @@ export function Navbar() {
             ) : (
               <Link
                 to="/login"
-                className="inline-flex items-center justify-center px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center px-4 py-2 text-xs font-medium text-white accent-bg hover:opacity-90 rounded-xl transition-colors whitespace-nowrap shrink-0"
               >
                 Sign In
               </Link>
@@ -152,7 +165,7 @@ export function Navbar() {
 
       {/* Mobile bottom tab navigation (compact 56px height) */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0A0F]/90 backdrop-blur-xl border-t border-[#7C3AED]/20 grid grid-cols-6"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0A0A0F]/90 backdrop-blur-xl border-t border-[var(--accent)]/25 grid grid-cols-6"
         aria-label="Mobile navigation"
       >
         {MOBILE_NAV_LINKS.map(({ to, label, icon: Icon }) => {
@@ -162,7 +175,7 @@ export function Navbar() {
               key={to}
               to={to}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors min-h-[44px] whitespace-nowrap ${
-                active ? 'text-[#8B5CF6]' : 'text-[#9CA3AF]'
+                active ? 'text-[var(--accent-hover)]' : 'text-[#9CA3AF]'
               }`}
             >
               <Icon className="w-4 h-4" />

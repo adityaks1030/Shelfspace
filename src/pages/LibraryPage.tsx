@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Compass } from 'lucide-react';
+import { BookOpen, Compass, LayoutGrid, List, Rows3 } from 'lucide-react';
 import { MotionPage } from '../components/MotionPage';
 import { CoverImage } from '../components/CoverImage';
 import { ProgressBar } from '../components/ProgressBar';
@@ -8,12 +8,18 @@ import { SkeletonCard } from '../components/SkeletonCard';
 import { EmptyState } from '../components/EmptyState';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { listUserLibrary, logActivity, updateLibraryEntry } from '../lib/data';
+import {
+  listUserLibrary,
+  logActivity,
+  updateLibraryEntry,
+  updateProfile,
+} from '../lib/data';
 import { checkAndAwardBadges, recomputeUserChallengesProgress } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   READING_STATUSES,
   type LibraryEntryRecord,
+  type LibraryLayout,
   type ReadingStatus,
 } from '../types/readspace';
 
@@ -21,12 +27,19 @@ type LibraryTab = 'All' | ReadingStatus;
 const TABS: LibraryTab[] = ['All', ...READING_STATUSES];
 
 export function LibraryPage() {
-  const { user } = useAuth();
+  const { user, profile, setProfileLocal } = useAuth();
   const { showToast } = useToast();
 
   const [entries, setEntries] = useState<LibraryEntryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<LibraryTab>('All');
+  const [layout, setLayout] = useState<LibraryLayout>(profile?.libraryLayout ?? 'grid');
+
+  useEffect(() => {
+    if (profile?.libraryLayout) {
+      setLayout(profile.libraryLayout);
+    }
+  }, [profile?.libraryLayout]);
 
   const fetchLibrary = useCallback(async () => {
     if (!user) return;
@@ -44,6 +57,17 @@ export function LibraryPage() {
   useEffect(() => {
     void fetchLibrary();
   }, [fetchLibrary]);
+
+  const handleLayoutChange = async (next: LibraryLayout) => {
+    setLayout(next);
+    if (!user || !profile) return;
+    try {
+      await updateProfile(user.uid, { libraryLayout: next });
+      setProfileLocal({ ...profile, libraryLayout: next });
+    } catch {
+      // Keep local toggle smooth even if network save fails transiently
+    }
+  };
 
   const counts = useMemo(() => {
     const map: Record<LibraryTab, number> = {
@@ -94,13 +118,45 @@ export function LibraryPage() {
 
   return (
     <MotionPage className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-      <div className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F7]">
-          My Library
-        </h1>
-        <p className="text-sm text-[#9CA3AF] mt-1 tabular-nums">
-          {loading ? 'Loading shelf...' : `${entries.length} titles tracked`}
-        </p>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F7]">
+            My Library
+          </h1>
+          <p className="text-sm text-[#9CA3AF] mt-1 tabular-nums">
+            {loading ? 'Loading shelf...' : `${entries.length} titles tracked`}
+          </p>
+        </div>
+
+        {/* Inline Layout Switcher */}
+        <div
+          className="inline-flex rounded-xl bg-[#14141F] border border-[#26263A] p-1"
+          role="group"
+          aria-label="Library layout"
+        >
+          {(
+            [
+              { id: 'grid', label: 'Grid', icon: LayoutGrid },
+              { id: 'compact', label: 'Compact', icon: Rows3 },
+              { id: 'list', label: 'List', icon: List },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => void handleLayoutChange(id)}
+              title={`${label} view`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                layout === id
+                  ? 'accent-bg text-white'
+                  : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Status Tabs */}
@@ -114,7 +170,7 @@ export function LibraryPage() {
               onClick={() => setActiveTab(tab)}
               className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                  ? 'accent-bg border-transparent text-white'
                   : 'bg-[#14141F] border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#3B3B56]'
               }`}
             >
@@ -131,7 +187,7 @@ export function LibraryPage() {
         })}
       </div>
 
-      {/* Grid */}
+      {/* Content */}
       {loading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
           {Array.from({ length: 5 }).map((_, idx) => (
@@ -154,23 +210,137 @@ export function LibraryPage() {
           actions={
             <Link
               to="/browse"
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white accent-bg rounded-xl hover:opacity-95 transition-opacity"
             >
               <Compass className="w-4 h-4" />
               Browse Catalog
             </Link>
           }
         />
+      ) : layout === 'list' ? (
+        <div className="space-y-2.5">
+          {visibleEntries.map((entry) => (
+            <div
+              key={entry.id}
+              className="rounded-2xl bg-[#14141F] border border-[#26263A] hover:border-[var(--accent)]/45 p-3 sm:p-4 flex items-center gap-4 transition-colors"
+            >
+              <Link
+                to={`/titles/${entry.title_id}`}
+                className="w-12 sm:w-14 shrink-0 rounded-lg overflow-hidden border border-[#26263A]"
+              >
+                <CoverImage
+                  src={entry.title_cover_url}
+                  title={entry.title_name}
+                  size="sm"
+                />
+              </Link>
+
+              <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-4 items-center">
+                <div className="sm:col-span-5 min-w-0">
+                  <Link
+                    to={`/titles/${entry.title_id}`}
+                    className="text-sm font-semibold text-[#F5F5F7] hover:text-[var(--accent-hover)] line-clamp-1 transition-colors"
+                  >
+                    {entry.title_name}
+                  </Link>
+                  <p className="text-[11px] font-mono text-[#9CA3AF] mt-0.5 tabular-nums">
+                    Ch {entry.current_chapter}
+                    {entry.total_chapters ? ` / ${entry.total_chapters}` : ''}
+                  </p>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <ProgressBar
+                    current={entry.current_chapter}
+                    total={entry.total_chapters}
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <select
+                    aria-label={`Change reading status for ${entry.title_name}`}
+                    value={entry.reading_status}
+                    onChange={(e) =>
+                      void handleQuickStatus(entry, e.target.value as ReadingStatus)
+                    }
+                    className="w-full rounded-lg bg-[#0A0A0F] border border-[#26263A] px-2.5 py-1.5 text-xs text-[#F5F5F7] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                  >
+                    {READING_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : layout === 'compact' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {visibleEntries.map((entry) => (
+            <div
+              key={entry.id}
+              className="rounded-2xl bg-[#14141F] border border-[#26263A] hover:border-[var(--accent)]/45 p-3 flex gap-3 items-stretch transition-colors"
+            >
+              <Link
+                to={`/titles/${entry.title_id}`}
+                className="w-16 shrink-0 rounded-xl overflow-hidden border border-[#26263A]"
+              >
+                <CoverImage
+                  src={entry.title_cover_url}
+                  title={entry.title_name}
+                  size="sm"
+                />
+              </Link>
+              <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                <Link
+                  to={`/titles/${entry.title_id}`}
+                  className="text-sm font-semibold text-[#F5F5F7] hover:text-[var(--accent-hover)] line-clamp-1 leading-snug transition-colors"
+                >
+                  {entry.title_name}
+                </Link>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#9CA3AF]">
+                    <span>Progress</span>
+                    <span className="text-[#F5F5F7]">
+                      {entry.current_chapter}
+                      {entry.total_chapters ? ` / ${entry.total_chapters}` : ''}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    current={entry.current_chapter}
+                    total={entry.total_chapters}
+                  />
+                </div>
+                <select
+                  aria-label={`Change reading status for ${entry.title_name}`}
+                  value={entry.reading_status}
+                  onChange={(e) =>
+                    void handleQuickStatus(entry, e.target.value as ReadingStatus)
+                  }
+                  className="w-full rounded-lg bg-[#0A0A0F] border border-[#26263A] px-2 py-1 text-[11px] text-[#F5F5F7] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                >
+                  {READING_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
           {visibleEntries.map((entry) => (
             <div
               key={entry.id}
-              className="flex flex-col rounded-2xl bg-[#14141F] border border-[#26263A] overflow-hidden hover:border-[#7C3AED]/45 transition-colors"
+              className="flex flex-col rounded-2xl bg-[#14141F] border border-[#26263A] overflow-hidden hover:border-[var(--accent)]/45 transition-colors"
             >
               <Link
                 to={`/titles/${entry.title_id}`}
-                className="block overflow-hidden focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+                className="block overflow-hidden focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <CoverImage
                   src={entry.title_cover_url}
@@ -182,7 +352,7 @@ export function LibraryPage() {
               <div className="p-3.5 flex flex-col gap-3 flex-1">
                 <Link
                   to={`/titles/${entry.title_id}`}
-                  className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] line-clamp-1 leading-snug transition-colors"
+                  className="text-sm font-semibold text-[#F5F5F7] hover:text-[var(--accent-hover)] line-clamp-1 leading-snug transition-colors"
                 >
                   {entry.title_name}
                 </Link>
@@ -207,7 +377,7 @@ export function LibraryPage() {
                   onChange={(e) =>
                     void handleQuickStatus(entry, e.target.value as ReadingStatus)
                   }
-                  className="w-full rounded-lg bg-[#0A0A0F] border border-[#26263A] px-2.5 py-1.5 text-xs text-[#F5F5F7] focus:border-[#7C3AED] focus:outline-none cursor-pointer"
+                  className="w-full rounded-lg bg-[#0A0A0F] border border-[#26263A] px-2.5 py-1.5 text-xs text-[#F5F5F7] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
                 >
                   {READING_STATUSES.map((status) => (
                     <option key={status} value={status}>

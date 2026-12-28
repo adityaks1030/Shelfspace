@@ -23,12 +23,19 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { EXAMPLE_RICH_SEEDS } from './exampleSeeds';
 import {
+  ACCENT_COLORS,
+  ADAPTATION_TYPES,
+  LIBRARY_LAYOUTS,
   LIMITS,
   normalizePublicationStatus,
   normalizeTitleType,
   parseGenres,
   parseTags,
   sanitizeHttpUrl,
+  type AccentColor,
+  type AdaptationStatus,
+  type AdaptationType,
+  type LibraryLayout,
   type ActivityMetadata,
   type ActivityRecord,
   type ActivityType,
@@ -137,6 +144,38 @@ function mapTitleDoc(id: string, data: Record<string, unknown>): TitleRecord {
       typeof data.world_rating_source === 'string' && data.world_rating_source.trim()
         ? data.world_rating_source.trim().slice(0, LIMITS.WORLD_SOURCE_MAX)
         : null,
+    adaptationStatus:
+      data.adaptationStatus === 'rumor' ||
+      data.adaptationStatus === 'announced' ||
+      data.adaptationStatus === 'upcoming' ||
+      data.adaptationStatus === 'released'
+        ? (data.adaptationStatus as AdaptationStatus)
+        : 'none',
+    adaptationType:
+      typeof data.adaptationType === 'string' &&
+      (ADAPTATION_TYPES as string[]).includes(data.adaptationType)
+        ? (data.adaptationType as AdaptationType)
+        : null,
+    adaptationNote:
+      typeof data.adaptationNote === 'string' && data.adaptationNote.trim()
+        ? data.adaptationNote.trim().slice(0, 500)
+        : null,
+    hiatusReason:
+      typeof data.hiatusReason === 'string' && data.hiatusReason.trim()
+        ? data.hiatusReason.trim().slice(0, 500)
+        : null,
+    hiatusStartDate:
+      typeof data.hiatusStartDate === 'string' && data.hiatusStartDate.trim()
+        ? data.hiatusStartDate.trim().slice(0, 40)
+        : null,
+    expectedReturnDate:
+      typeof data.expectedReturnDate === 'string' && data.expectedReturnDate.trim()
+        ? data.expectedReturnDate.trim().slice(0, 40)
+        : null,
+    delayNote:
+      typeof data.delayNote === 'string' && data.delayNote.trim()
+        ? data.delayNote.trim().slice(0, 500)
+        : null,
     created_by: String(data.created_by ?? ''),
     created_at: toDate(data.created_at),
   };
@@ -149,6 +188,17 @@ function mapProfileDoc(id: string, data: Record<string, unknown>): ProfileRecord
         .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
         .slice(0, LIMITS.FAVORITES_MAX)
     : [];
+
+  const accentRaw = data.accentColor;
+  const accentColor: AccentColor =
+    typeof accentRaw === 'string' && (ACCENT_COLORS as string[]).includes(accentRaw)
+      ? (accentRaw as AccentColor)
+      : 'violet';
+  const layoutRaw = data.libraryLayout;
+  const libraryLayout: LibraryLayout =
+    typeof layoutRaw === 'string' && (LIBRARY_LAYOUTS as string[]).includes(layoutRaw)
+      ? (layoutRaw as LibraryLayout)
+      : 'grid';
 
   return {
     id,
@@ -170,6 +220,12 @@ function mapProfileDoc(id: string, data: Record<string, unknown>): ProfileRecord
         ? Math.max(0, Math.floor(data.followingCount))
         : 0,
     favoriteTitleIds,
+    accentColor,
+    libraryLayout,
+    profileBannerUrl:
+      typeof data.profileBannerUrl === 'string'
+        ? sanitizeHttpUrl(data.profileBannerUrl)
+        : null,
     created_at: toDate(data.created_at),
   };
 }
@@ -467,6 +523,9 @@ export async function updateProfile(
     bio?: string | null;
     isPublic?: boolean;
     favoriteTitleIds?: string[];
+    accentColor?: AccentColor;
+    libraryLayout?: LibraryLayout;
+    profileBannerUrl?: string | null;
   },
 ): Promise<void> {
   const path = `profiles/${uid}`;
@@ -490,6 +549,17 @@ export async function updateProfile(
     patch.favoriteTitleIds = Array.from(
       new Set(updates.favoriteTitleIds.filter(Boolean)),
     ).slice(0, LIMITS.FAVORITES_MAX);
+  }
+  if (updates.accentColor !== undefined && (ACCENT_COLORS as string[]).includes(updates.accentColor)) {
+    patch.accentColor = updates.accentColor;
+  }
+  if (updates.libraryLayout !== undefined && (LIBRARY_LAYOUTS as string[]).includes(updates.libraryLayout)) {
+    patch.libraryLayout = updates.libraryLayout;
+  }
+  if (updates.profileBannerUrl !== undefined) {
+    patch.profileBannerUrl = updates.profileBannerUrl
+      ? sanitizeHttpUrl(updates.profileBannerUrl)
+      : null;
   }
 
   if (Object.keys(patch).length === 0) return;
@@ -985,7 +1055,9 @@ function mapSuggestionDoc(id: string, data: Record<string, unknown>): TitleSugge
           ? 'character_suggestion'
           : kindRaw === 'genres'
             ? 'genres'
-            : 'where_to_read';
+            : kindRaw === 'hiatus'
+              ? 'hiatus'
+              : 'where_to_read';
   const statusRaw = data.status;
   const status: SuggestionStatus =
     statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
@@ -1017,6 +1089,22 @@ function mapSuggestionDoc(id: string, data: Record<string, unknown>): TitleSugge
       typeof data.character_role === 'string' && data.character_role
         ? data.character_role
         : null,
+    hiatus_reason:
+      typeof data.hiatus_reason === 'string' && data.hiatus_reason
+        ? data.hiatus_reason
+        : null,
+    hiatus_start_date:
+      typeof data.hiatus_start_date === 'string' && data.hiatus_start_date
+        ? data.hiatus_start_date
+        : null,
+    expected_return_date:
+      typeof data.expected_return_date === 'string' && data.expected_return_date
+        ? data.expected_return_date
+        : null,
+    delay_note:
+      typeof data.delay_note === 'string' && data.delay_note
+        ? data.delay_note
+        : null,
     notes: typeof data.notes === 'string' && data.notes ? data.notes : null,
     status,
     submitted_by: String(data.submitted_by ?? ''),
@@ -1037,6 +1125,10 @@ export async function createTitleSuggestion(input: {
   suggested_genres?: string[] | null;
   character_name?: string | null;
   character_role?: string | null;
+  hiatus_reason?: string | null;
+  hiatus_start_date?: string | null;
+  expected_return_date?: string | null;
+  delay_note?: string | null;
   notes?: string | null;
   submitted_by: string;
 }): Promise<TitleSuggestionRecord> {
@@ -1087,6 +1179,18 @@ export async function createTitleSuggestion(input: {
     suggested_genres: cleanGenres,
     character_name: cleanCharName,
     character_role: cleanCharRole,
+    hiatus_reason:
+      input.kind === 'hiatus' ? input.hiatus_reason?.trim().slice(0, 500) || null : null,
+    hiatus_start_date:
+      input.kind === 'hiatus'
+        ? input.hiatus_start_date?.trim().slice(0, 40) || null
+        : null,
+    expected_return_date:
+      input.kind === 'hiatus'
+        ? input.expected_return_date?.trim().slice(0, 40) || null
+        : null,
+    delay_note:
+      input.kind === 'hiatus' ? input.delay_note?.trim().slice(0, 500) || null : null,
     notes: input.notes?.trim().slice(0, LIMITS.SUGGESTION_NOTES_MAX) || null,
     status: 'pending' as const,
     submitted_by: input.submitted_by,
@@ -1159,6 +1263,14 @@ export async function approveSuggestion(
     }
   } else if (suggestion.kind === 'genres') {
     titleUpdates.genres = parseGenres(suggestion.suggested_genres ?? []);
+  } else if (suggestion.kind === 'hiatus') {
+    titleUpdates.status = 'Hiatus';
+    titleUpdates.hiatusReason = suggestion.hiatus_reason?.trim().slice(0, 500) || null;
+    titleUpdates.hiatusStartDate =
+      suggestion.hiatus_start_date?.trim().slice(0, 40) || null;
+    titleUpdates.expectedReturnDate =
+      suggestion.expected_return_date?.trim().slice(0, 40) || null;
+    titleUpdates.delayNote = suggestion.delay_note?.trim().slice(0, 500) || null;
   }
 
   if (Object.keys(titleUpdates).length > 0) {
@@ -1173,6 +1285,17 @@ export async function approveSuggestion(
 
   try {
     await batch.commit();
+    if (suggestion.kind === 'hiatus') {
+      const { notifyTitleFollowers } = await import('./phase4b');
+      void notifyTitleFollowers({
+        titleId: suggestion.title_id,
+        titleName: titleRecord.title,
+        updateTitle: `Hiatus update: ${titleRecord.title}`,
+        message:
+          suggestion.hiatus_reason?.trim() ||
+          `${titleRecord.title} has been placed on hiatus${suggestion.expected_return_date ? ` (expected return: ${suggestion.expected_return_date})` : ''}.`,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'title_suggestions');
   }

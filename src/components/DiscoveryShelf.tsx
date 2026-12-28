@@ -7,6 +7,7 @@ import type { TitleRecord } from '../types/readspace';
 export interface ShelfEntry {
   item: TitleRecord;
   label?: string;
+  reason?: string;
 }
 
 interface DiscoveryShelfProps {
@@ -98,12 +99,13 @@ export function DiscoveryShelf({
           {items.map((entry) => {
             const record = isShelfEntry(entry) ? entry.item : entry;
             const shelfLabel = isShelfEntry(entry) ? entry.label : undefined;
+            const reasonChip = isShelfEntry(entry) ? entry.reason : undefined;
             return (
               <div
                 key={record.id}
                 className="w-[158px] sm:w-[186px] shrink-0 snap-start"
               >
-                <TitleCard item={record} compact shelfLabel={shelfLabel} />
+                <TitleCard item={record} compact shelfLabel={shelfLabel} reasonChip={reasonChip} />
               </div>
             );
           })}

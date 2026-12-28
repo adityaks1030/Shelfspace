@@ -63,6 +63,18 @@ service cloud.firestore {
       return val in ['Reading', 'Completed', 'Plan to Read', 'On Hold', 'Dropped'];
     }
 
+    function isValidAdaptationStatus(val) {
+      return val in ['none', 'rumor', 'announced', 'upcoming', 'released'];
+    }
+
+    function isValidAdaptationType(val) {
+      return val in ['anime', 'live-action', 'film', 'other'];
+    }
+
+    function isValidCalendarEventType(val) {
+      return val in ['chapter', 'volume', 'anime_episode', 'anime_season', 'hiatus', 'return'];
+    }
+
     function isValidTitle(data) {
       return data.keys().hasAll(['title', 'title_lower', 'genres', 'created_by', 'created_at'])
         && data.keys().hasOnly([
@@ -71,6 +83,8 @@ service cloud.firestore {
           'where_to_read', 'related_title_ids', 'characters',
           'readspace_rating_avg', 'readspace_rating_count',
           'world_rating', 'world_rating_source',
+          'adaptationStatus', 'adaptationType', 'adaptationNote',
+          'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote',
           'created_by', 'created_at'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -91,6 +105,13 @@ service cloud.firestore {
         && (!('readspace_rating_count' in data) || data.readspace_rating_count == null || (data.readspace_rating_count is int && data.readspace_rating_count >= 0 && data.readspace_rating_count <= 1000000))
         && (!('world_rating' in data) || data.world_rating == null || (data.world_rating is number && data.world_rating >= 0 && data.world_rating <= 10))
         && isOptionalString(data, 'world_rating_source', 40)
+        && (!('adaptationStatus' in data) || data.adaptationStatus == null || isValidAdaptationStatus(data.adaptationStatus))
+        && (!('adaptationType' in data) || data.adaptationType == null || isValidAdaptationType(data.adaptationType))
+        && isOptionalString(data, 'adaptationNote', 500)
+        && isOptionalString(data, 'hiatusReason', 500)
+        && isOptionalString(data, 'hiatusStartDate', 40)
+        && isOptionalString(data, 'expectedReturnDate', 40)
+        && isOptionalString(data, 'delayNote', 500)
         && isValidId(data.created_by)
         && data.created_at is timestamp;
     }
@@ -157,12 +178,13 @@ service cloud.firestore {
           'title_id', 'title_name', 'kind', 'label', 'url',
           'suggested_status', 'suggested_description', 'suggested_genres',
           'character_name', 'character_role',
+          'hiatus_reason', 'hiatus_start_date', 'expected_return_date', 'delay_note',
           'notes', 'status', 'submitted_by',
           'created_at', 'reviewed_by', 'reviewed_at'
         ])
         && isValidId(data.title_id)
         && data.title_name is string && data.title_name.size() >= 1 && data.title_name.size() <= 200
-        && data.kind in ['where_to_read', 'status_update', 'description_update', 'character_suggestion', 'genres']
+        && data.kind in ['where_to_read', 'status_update', 'description_update', 'character_suggestion', 'genres', 'hiatus']
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
         && isOptionalHttpUrl(data, 'url')
         && (!('suggested_status' in data) || data.suggested_status == null || isValidPublicationStatus(data.suggested_status))
@@ -170,6 +192,10 @@ service cloud.firestore {
         && (!('suggested_genres' in data) || data.suggested_genres == null || (data.suggested_genres is list && data.suggested_genres.size() <= 15 && (data.suggested_genres.size() == 0 || (data.suggested_genres[0] is string && data.suggested_genres[0].size() >= 1 && data.suggested_genres[0].size() <= 50))))
         && isOptionalString(data, 'character_name', 80)
         && isOptionalString(data, 'character_role', 40)
+        && isOptionalString(data, 'hiatus_reason', 500)
+        && isOptionalString(data, 'hiatus_start_date', 40)
+        && isOptionalString(data, 'expected_return_date', 40)
+        && isOptionalString(data, 'delay_note', 500)
         && isOptionalString(data, 'notes', 500)
         && data.status in ['pending', 'approved', 'rejected']
         && isValidId(data.submitted_by)
@@ -178,11 +204,54 @@ service cloud.firestore {
         && (!('reviewed_at' in data) || data.reviewed_at == null || data.reviewed_at is timestamp);
     }
 
+    function isValidAdaptation(data) {
+      return data.keys().hasAll([
+          'sourceTitleId', 'sourceTitleName', 'adaptedTitleName',
+          'adaptationType', 'status', 'submittedBy', 'approved', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sourceTitleId', 'sourceTitleName', 'adaptedTitleName',
+          'adaptationType', 'status', 'releaseDate', 'studioOrProducer',
+          'notes', 'submittedBy', 'approved', 'createdAt'
+        ])
+        && isValidId(data.sourceTitleId)
+        && data.sourceTitleName is string && data.sourceTitleName.size() >= 1 && data.sourceTitleName.size() <= 200
+        && data.adaptedTitleName is string && data.adaptedTitleName.size() >= 1 && data.adaptedTitleName.size() <= 200
+        && isValidAdaptationType(data.adaptationType)
+        && data.status in ['rumor', 'announced', 'upcoming', 'released']
+        && isOptionalString(data, 'releaseDate', 60)
+        && isOptionalString(data, 'studioOrProducer', 120)
+        && isOptionalString(data, 'notes', 1000)
+        && isValidId(data.submittedBy)
+        && data.approved is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll([
+          'titleId', 'titleName', 'eventType', 'eventDate',
+          'submittedBy', 'approved', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'titleId', 'titleName', 'eventType', 'eventDate',
+          'description', 'submittedBy', 'approved', 'createdAt'
+        ])
+        && isValidId(data.titleId)
+        && data.titleName is string && data.titleName.size() >= 1 && data.titleName.size() <= 200
+        && isValidCalendarEventType(data.eventType)
+        && data.eventDate is string && data.eventDate.size() >= 4 && data.eventDate.size() <= 40
+        && isOptionalString(data, 'description', 600)
+        && isValidId(data.submittedBy)
+        && data.approved is bool
+        && data.createdAt is timestamp;
+    }
+
     function isValidProfile(data) {
       return data.keys().hasAll(['id', 'username', 'created_at'])
         && data.keys().hasOnly([
           'id', 'username', 'usernameLower', 'avatar_url', 'bio',
-          'isPublic', 'followersCount', 'followingCount', 'favoriteTitleIds', 'created_at'
+          'isPublic', 'followersCount', 'followingCount', 'favoriteTitleIds',
+          'accentColor', 'libraryLayout', 'profileBannerUrl', 'created_at'
         ])
         && isValidId(data.id)
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 40
@@ -193,7 +262,35 @@ service cloud.firestore {
         && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 1000000))
         && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 1000000))
         && (!('favoriteTitleIds' in data) || (data.favoriteTitleIds is list && data.favoriteTitleIds.size() <= 5 && (data.favoriteTitleIds.size() == 0 || isValidId(data.favoriteTitleIds[0]))))
+        && (!('accentColor' in data) || data.accentColor in ['violet', 'emerald', 'amber', 'rose', 'sky', 'cyan'])
+        && (!('libraryLayout' in data) || data.libraryLayout in ['grid', 'compact', 'list'])
+        && isOptionalHttpUrl(data, 'profileBannerUrl')
         && data.created_at is timestamp;
+    }
+
+    function isValidDiaryEntry(data) {
+      return data.keys().hasAll([
+          'userId', 'titleId', 'titleName', 'entryDate', 'chaptersRead', 'containsSpoilers', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'titleId', 'titleName', 'entryDate', 'chaptersRead', 'note', 'containsSpoilers', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && isValidId(data.titleId)
+        && data.titleName is string && data.titleName.size() >= 1 && data.titleName.size() <= 200
+        && data.entryDate is string && data.entryDate.size() == 10 && data.entryDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.chaptersRead is int && data.chaptersRead >= 0 && data.chaptersRead <= 100000
+        && isOptionalString(data, 'note', 2000)
+        && data.containsSpoilers is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTitleFollow(data) {
+      return data.keys().hasAll(['userId', 'titleId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'titleId', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.titleId)
+        && data.createdAt is timestamp;
     }
 
     function safeCount(data, key) {
@@ -296,7 +393,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'title', 'message', 'link', 'read', 'createdAt'])
         && data.keys().hasOnly(['userId', 'type', 'title', 'message', 'link', 'read', 'createdAt'])
         && isValidId(data.userId)
-        && data.type in ['follow', 'review_like', 'review_reply', 'challenge_update', 'badge_earned', 'friend_activity']
+        && data.type in ['follow', 'review_like', 'review_reply', 'challenge_update', 'badge_earned', 'friend_activity', 'title_update']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
         && data.link is string && data.link.size() <= 200
@@ -342,7 +439,8 @@ service cloud.firestore {
 
     function isCatalogAdmin() {
       return isEmailVerified()
-        && request.auth.token.email == 'lesgo101010@gmail.com';
+        && ('email' in request.auth.token)
+        && request.auth.token.email.lower() == 'lesgo101010@gmail.com';
     }
 
     function isValidReadspaceRatingFields(data) {
@@ -378,6 +476,31 @@ service cloud.firestore {
             && isOptionalString(incoming(), 'world_rating_source', 40)
           )
           || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cover_url'])
+            && isOptionalHttpUrl(incoming(), 'cover_url')
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'adaptationStatus', 'adaptationType', 'adaptationNote'
+            ])
+            && (!('adaptationStatus' in incoming()) || incoming().adaptationStatus == null || isValidAdaptationStatus(incoming().adaptationStatus))
+            && (!('adaptationType' in incoming()) || incoming().adaptationType == null || isValidAdaptationType(incoming().adaptationType))
+            && isOptionalString(incoming(), 'adaptationNote', 500)
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote'
+            ])
+            && (!('status' in incoming()) || incoming().status == null || isValidPublicationStatus(incoming().status))
+            && isOptionalString(incoming(), 'hiatusReason', 500)
+            && isOptionalString(incoming(), 'hiatusStartDate', 40)
+            && isOptionalString(incoming(), 'expectedReturnDate', 40)
+            && isOptionalString(incoming(), 'delayNote', 500)
+          )
+          || (
             isEmailVerified()
             && isValidTitle(incoming())
             && incoming().created_by == existing().created_by
@@ -387,7 +510,9 @@ service cloud.firestore {
                 'title', 'title_lower', 'author', 'author_lower', 'type',
                 'status', 'description', 'cover_url', 'genres', 'tags', 'where_to_read',
                 'related_title_ids', 'characters', 'world_rating', 'world_rating_source',
-                'readspace_rating_avg', 'readspace_rating_count'
+                'readspace_rating_avg', 'readspace_rating_count',
+                'adaptationStatus', 'adaptationType', 'adaptationNote',
+                'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote'
               ]))
               || (existing().created_by == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
                 'genres', 'tags', 'related_title_ids', 'characters',
@@ -456,7 +581,8 @@ service cloud.firestore {
           (
             request.auth.uid == userId
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'username', 'usernameLower', 'avatar_url', 'bio', 'isPublic', 'favoriteTitleIds'
+              'username', 'usernameLower', 'avatar_url', 'bio', 'isPublic', 'favoriteTitleIds',
+              'accentColor', 'libraryLayout', 'profileBannerUrl'
             ])
           )
           || (
@@ -808,6 +934,121 @@ service cloud.firestore {
         && incoming().read is bool;
       allow delete: if isSignedIn()
         && isValidId(notificationId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /adaptations ---
+    match /adaptations/{adaptationId} {
+      allow get: if isValidId(adaptationId)
+        && (
+          resource.data.approved == true
+          || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
+          || isCatalogAdmin()
+        );
+      allow list: if resource.data.approved == true
+        || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
+        || isCatalogAdmin();
+      allow create: if isSignedIn()
+        && isValidId(adaptationId)
+        && isValidAdaptation(incoming())
+        && incoming().submittedBy == request.auth.uid
+        && (incoming().approved == false || isCatalogAdmin())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().sourceTitleId));
+      allow update: if isCatalogAdmin()
+        && isValidId(adaptationId)
+        && isValidAdaptation(incoming())
+        && incoming().submittedBy == existing().submittedBy
+        && incoming().sourceTitleId == existing().sourceTitleId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn()
+        && isValidId(adaptationId)
+        && (
+          isCatalogAdmin()
+          || (existing().submittedBy == request.auth.uid && existing().approved == false)
+        );
+    }
+
+    // --- Collection: /calendar_events ---
+    match /calendar_events/{eventId} {
+      allow get: if isValidId(eventId)
+        && (
+          resource.data.approved == true
+          || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
+          || isCatalogAdmin()
+        );
+      allow list: if resource.data.approved == true
+        || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
+        || isCatalogAdmin();
+      allow create: if isSignedIn()
+        && isValidId(eventId)
+        && isValidCalendarEvent(incoming())
+        && incoming().submittedBy == request.auth.uid
+        && (incoming().approved == false || isCatalogAdmin())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
+      allow update: if isCatalogAdmin()
+        && isValidId(eventId)
+        && isValidCalendarEvent(incoming())
+        && incoming().submittedBy == existing().submittedBy
+        && incoming().titleId == existing().titleId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn()
+        && isValidId(eventId)
+        && (
+          isCatalogAdmin()
+          || (existing().submittedBy == request.auth.uid && existing().approved == false)
+        );
+    }
+
+    // --- Collection: /diary_entries ---
+    match /diary_entries/{entryId} {
+      allow get: if isSignedIn()
+        && isValidId(entryId)
+        && (isCatalogAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+      allow list: if isSignedIn()
+        && (isCatalogAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(entryId)
+        && isValidDiaryEntry(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
+      allow update: if isSignedIn()
+        && isValidId(entryId)
+        && isValidDiaryEntry(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().titleId == existing().titleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'titleName', 'entryDate', 'chaptersRead', 'note', 'containsSpoilers'
+        ]);
+      allow delete: if isSignedIn()
+        && isValidId(entryId)
+        && (existing().userId == request.auth.uid || isCatalogAdmin());
+    }
+
+    // --- Collection: /title_follows ---
+    match /title_follows/{followId} {
+      allow get: if isSignedIn()
+        && isValidId(followId)
+        && (
+          (resource == null && followId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+          || (resource != null && (resource.data.userId == request.auth.uid || isCatalogAdmin()))
+        );
+      allow list: if isSignedIn()
+        && (isCatalogAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(followId)
+        && isValidTitleFollow(incoming())
+        && incoming().userId == request.auth.uid
+        && followId == incoming().userId + '_' + incoming().titleId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(followId)
         && (existing().userId == request.auth.uid || isCatalogAdmin());
     }
   }

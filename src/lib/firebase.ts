@@ -71,7 +71,12 @@ export function extractFriendlyError(error: unknown, fallback: string): string {
         return 'Daily database quota reached. Please try again tomorrow.';
       }
       if (parsed.error.toLowerCase().includes('permission')) {
-        return 'Permission denied. Please sign in with a verified account.';
+        if (parsed.authInfo?.emailVerified === false) {
+          return 'Permission denied. Please sign in with a verified account.';
+        }
+        const target = parsed.path ? ` on ${parsed.path}` : '';
+        const op = parsed.operationType ? ` (${parsed.operationType})` : '';
+        return `Permission denied${target}${op}.`;
       }
       return parsed.error;
     }

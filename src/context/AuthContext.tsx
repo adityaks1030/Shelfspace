@@ -17,6 +17,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { ensureProfile } from '../lib/data';
+import { applyAccentTheme } from '../lib/theme';
 import type { ProfileRecord } from '../types/readspace';
 
 interface AuthContextValue {
@@ -94,6 +95,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return unsubscribe;
   }, [loadOrCreateProfile]);
+
+  useEffect(() => {
+    applyAccentTheme(profile?.accentColor ?? 'violet');
+  }, [profile?.accentColor]);
 
   const signInWithGoogle = useCallback(async () => {
     const cred = await signInWithPopup(auth, googleProvider);

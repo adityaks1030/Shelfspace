@@ -350,19 +350,69 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
       </div>
 
       {title.where_to_read.length > 0 ? (
-        <div className="flex flex-wrap gap-2.5">
-          {title.where_to_read.map((link) => (
-            <a
-              key={link.url}
-              href={link.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#F5F5F7] bg-[#0A0A0F]/80 hover:bg-[#1B1B2E] border border-[#7C3AED]/25 hover:border-[#8B5CF6]/65 rounded-xl transition-colors"
-            >
-              <span>{link.label}</span>
-              <ExternalLink className="w-3.5 h-3.5 text-[#A78BFA]" />
-            </a>
-          ))}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {title.where_to_read.map((link) => {
+            const lower = `${link.label} ${link.url}`.toLowerCase();
+            let badgeLabel = 'Official';
+            let badgeStyle = 'bg-[#1C1A30] text-[#C4B5FD] border-[#7C3AED]/30';
+            if (lower.includes('mangaplus') || lower.includes('manga plus') || lower.includes('shueisha')) {
+              badgeLabel = 'MANGA Plus';
+              badgeStyle = 'bg-rose-500/15 text-rose-200 border-rose-400/35';
+            } else if (lower.includes('viz')) {
+              badgeLabel = 'VIZ';
+              badgeStyle = 'bg-red-500/15 text-red-200 border-red-400/35';
+            } else if (lower.includes('webtoon')) {
+              badgeLabel = 'WEBTOON';
+              badgeStyle = 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35';
+            } else if (lower.includes('bookwalker')) {
+              badgeLabel = 'BookWalker';
+              badgeStyle = 'bg-sky-500/15 text-sky-200 border-sky-400/35';
+            } else if (lower.includes('tapas')) {
+              badgeLabel = 'Tapas';
+              badgeStyle = 'bg-amber-500/15 text-amber-200 border-amber-400/35';
+            } else if (lower.includes('crunchyroll')) {
+              badgeLabel = 'Crunchyroll';
+              badgeStyle = 'bg-orange-500/15 text-orange-200 border-orange-400/35';
+            } else if (lower.includes('k-manga') || lower.includes('kmanga') || lower.includes('kodansha')) {
+              badgeLabel = 'Kodansha';
+              badgeStyle = 'bg-indigo-500/15 text-indigo-200 border-indigo-400/35';
+            } else if (lower.includes('j-novel') || lower.includes('yenpress') || lower.includes('yen press')) {
+              badgeLabel = 'Publisher';
+              badgeStyle = 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35';
+            }
+
+            let hostname = '';
+            try {
+              hostname = new URL(link.url).hostname.replace(/^www\./, '');
+            } catch {
+              hostname = '';
+            }
+
+            return (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center justify-between gap-3 px-4 py-3 text-xs font-medium text-[#F5F5F7] bg-[#0A0A0F]/80 hover:bg-[#1B1B2E] border border-[#7C3AED]/25 hover:border-[#8B5CF6]/65 rounded-xl transition-colors"
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border shrink-0 ${badgeStyle}`}
+                  >
+                    {badgeLabel}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F5F5F7] truncate">{link.label}</p>
+                    {hostname && (
+                      <p className="text-[10px] text-[#9CA3AF] truncate">{hostname}</p>
+                    )}
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-[#A78BFA] group-hover:text-white shrink-0 transition-colors" />
+              </a>
+            );
+          })}
         </div>
       ) : (
         <div className="rounded-xl bg-[#0A0A0F]/65 border border-[#26263A]/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -384,6 +434,26 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
           onSubmit={handleSubmit}
           className="rounded-xl bg-[#0A0A0F]/80 border border-[#26263A] p-4 space-y-3"
         >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#9CA3AF] mr-1">Quick source:</span>
+            {['MANGA Plus', 'VIZ', 'WEBTOON', 'Tapas', 'BookWalker', 'Kodansha'].map(
+              (preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setLabel(preset)}
+                  className={`px-2 py-0.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                    label === preset
+                      ? 'bg-[#7C3AED]/25 border-[#8B5CF6]/60 text-[#F5F5F7]'
+                      : 'bg-[#14141F] border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7]'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ),
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="text"
@@ -391,7 +461,7 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
               maxLength={LIMITS.SUGGESTION_LABEL_MAX}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Platform name (e.g. Webtoon, MANGA Plus)"
+              placeholder="Platform name (e.g. WEBTOON, MANGA Plus)"
               className="w-full rounded-xl bg-[#14141F] border border-[#26263A] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
             />
             <input
@@ -1130,4 +1200,162 @@ export function SuggestGenreFixModal({
     </Modal>
   );
 }
+
+interface SuggestHiatusModalProps {
+  open: boolean;
+  onClose: () => void;
+  title: TitleRecord;
+}
+
+export function SuggestHiatusModal({
+  open,
+  onClose,
+  title,
+}: SuggestHiatusModalProps) {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+
+  const [reason, setReason] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [expectedReturn, setExpectedReturn] = useState('');
+  const [delayNote, setDelayNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setReason(title.hiatusReason ?? '');
+      setStartDate(title.hiatusStartDate ?? '');
+      setExpectedReturn(title.expectedReturnDate ?? '');
+      setDelayNote(title.delayNote ?? '');
+    }
+  }, [open, title.hiatusReason, title.hiatusStartDate, title.expectedReturnDate, title.delayNote]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      showToast('Please sign in to submit a hiatus or delay report.', 'info');
+      return;
+    }
+    if (!user.emailVerified) {
+      showToast('Please verify your email address before submitting.', 'error');
+      return;
+    }
+    if (!reason.trim() && !delayNote.trim() && !expectedReturn.trim()) {
+      showToast('Please provide a reason, expected return, or delay note.', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await createTitleSuggestion({
+        title_id: title.id,
+        title_name: title.title,
+        kind: 'hiatus',
+        label: 'Hiatus / Delay report',
+        hiatus_reason: reason.trim() || null,
+        hiatus_start_date: startDate.trim() || null,
+        expected_return_date: expectedReturn.trim() || null,
+        delay_note: delayNote.trim() || null,
+        submitted_by: user.uid,
+      });
+      showToast('Hiatus report sent to moderation queue.');
+      onClose();
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not submit hiatus report.'), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Report hiatus / delay">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-xs text-[#9CA3AF] leading-relaxed">
+          Report hiatus or schedule delay details for{' '}
+          <span className="text-[#F5F5F7] font-medium">{title.title}</span>. Approving sets
+          the title&apos;s status to Hiatus and displays these details on its page.
+        </p>
+
+        <div className="space-y-1.5">
+          <label htmlFor="hiatus-reason" className="block text-xs font-medium text-[#9CA3AF]">
+            Reason (optional)
+          </label>
+          <input
+            id="hiatus-reason"
+            type="text"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Author health break, season finale hiatus"
+            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label htmlFor="hiatus-start" className="block text-xs font-medium text-[#9CA3AF]">
+              Start Date (optional)
+            </label>
+            <input
+              id="hiatus-start"
+              type="text"
+              maxLength={40}
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              placeholder="e.g. 2026-10-01 or Oct 2026"
+              className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="hiatus-return" className="block text-xs font-medium text-[#9CA3AF]">
+              Expected Return (optional)
+            </label>
+            <input
+              id="hiatus-return"
+              type="text"
+              maxLength={40}
+              value={expectedReturn}
+              onChange={(e) => setExpectedReturn(e.target.value)}
+              placeholder="e.g. Q2 2027 or TBD"
+              className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="hiatus-delay-note" className="block text-xs font-medium text-[#9CA3AF]">
+            Delay Note / Source (optional)
+          </label>
+          <textarea
+            id="hiatus-delay-note"
+            rows={3}
+            maxLength={500}
+            value={delayNote}
+            onChange={(e) => setDelayNote(e.target.value)}
+            placeholder="Any publisher announcement or extra context..."
+            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none resize-none"
+          />
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-sm text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="px-5 py-2 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+          >
+            {submitting ? 'Submitting...' : 'Send for Review'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 

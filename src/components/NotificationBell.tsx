@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Award,
   Bell,
+  BellRing,
   CheckCheck,
   Heart,
   MessageSquare,
@@ -30,6 +31,8 @@ export function getNotificationIcon(type: NotificationType) {
       return Trophy;
     case 'badge_earned':
       return Award;
+    case 'title_update':
+      return BellRing;
     case 'friend_activity':
     default:
       return Users;

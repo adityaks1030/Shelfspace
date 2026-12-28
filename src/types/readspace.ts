@@ -165,7 +165,8 @@ export type SuggestionKind =
   | 'status_update'
   | 'description_update'
   | 'character_suggestion'
-  | 'genres';
+  | 'genres'
+  | 'hiatus';
 export type SuggestionStatus = 'pending' | 'approved' | 'rejected';
 
 export interface TitleSuggestionRecord {
@@ -180,6 +181,10 @@ export interface TitleSuggestionRecord {
   suggested_genres: string[] | null;
   character_name: string | null;
   character_role: string | null;
+  hiatus_reason: string | null;
+  hiatus_start_date: string | null;
+  expected_return_date: string | null;
+  delay_note: string | null;
   notes: string | null;
   status: SuggestionStatus;
   submitted_by: string;
@@ -187,6 +192,24 @@ export interface TitleSuggestionRecord {
   reviewed_by: string | null;
   reviewed_at: Date | null;
 }
+
+export type AdaptationStatus = 'none' | 'rumor' | 'announced' | 'upcoming' | 'released';
+export type AdaptationSubmissionStatus = 'rumor' | 'announced' | 'upcoming' | 'released';
+export type AdaptationType = 'anime' | 'live-action' | 'film' | 'other';
+
+export const ADAPTATION_STATUSES: AdaptationSubmissionStatus[] = [
+  'rumor',
+  'announced',
+  'upcoming',
+  'released',
+];
+
+export const ADAPTATION_TYPES: AdaptationType[] = [
+  'anime',
+  'live-action',
+  'film',
+  'other',
+];
 
 export interface TitleRecord {
   id: string;
@@ -207,6 +230,13 @@ export interface TitleRecord {
   readspace_rating_count: number;
   world_rating: number | null;
   world_rating_source: string | null;
+  adaptationStatus: AdaptationStatus;
+  adaptationType: AdaptationType | null;
+  adaptationNote: string | null;
+  hiatusReason: string | null;
+  hiatusStartDate: string | null;
+  expectedReturnDate: string | null;
+  delayNote: string | null;
   created_by: string;
   created_at: Date | null;
 }
@@ -260,6 +290,19 @@ export interface ExternalDiscussionRecord {
   createdAt: Date | null;
 }
 
+export type AccentColor = 'violet' | 'emerald' | 'amber' | 'rose' | 'sky' | 'cyan';
+export const ACCENT_COLORS: AccentColor[] = [
+  'violet',
+  'emerald',
+  'amber',
+  'rose',
+  'sky',
+  'cyan',
+];
+
+export type LibraryLayout = 'grid' | 'compact' | 'list';
+export const LIBRARY_LAYOUTS: LibraryLayout[] = ['grid', 'compact', 'list'];
+
 export interface ProfileRecord {
   id: string;
   username: string;
@@ -270,6 +313,9 @@ export interface ProfileRecord {
   followersCount: number;
   followingCount: number;
   favoriteTitleIds: string[];
+  accentColor?: AccentColor;
+  libraryLayout?: LibraryLayout;
+  profileBannerUrl?: string | null;
   created_at: Date | null;
 }
 
@@ -510,7 +556,8 @@ export type NotificationType =
   | 'review_reply'
   | 'challenge_update'
   | 'badge_earned'
-  | 'friend_activity';
+  | 'friend_activity'
+  | 'title_update';
 
 export interface NotificationRecord {
   id: string;
@@ -898,4 +945,132 @@ export function formatChallengeTarget(challenge: {
     }
   }
 }
+
+// =====================================================================
+// Phase 4A: Adaptations, Release Calendar, Hiatus Tracking
+// =====================================================================
+
+export interface AdaptationRecord {
+  id: string;
+  sourceTitleId: string;
+  sourceTitleName: string;
+  adaptedTitleName: string;
+  adaptationType: AdaptationType;
+  status: AdaptationSubmissionStatus;
+  releaseDate: string | null;
+  studioOrProducer: string | null;
+  notes: string | null;
+  submittedBy: string;
+  approved: boolean;
+  createdAt: Date | null;
+}
+
+export type CalendarEventType =
+  | 'chapter'
+  | 'volume'
+  | 'anime_episode'
+  | 'anime_season'
+  | 'hiatus'
+  | 'return';
+
+export const CALENDAR_EVENT_TYPES: CalendarEventType[] = [
+  'chapter',
+  'volume',
+  'anime_episode',
+  'anime_season',
+  'hiatus',
+  'return',
+];
+
+export interface CalendarEventRecord {
+  id: string;
+  titleId: string;
+  titleName: string;
+  eventType: CalendarEventType;
+  eventDate: string; // ISO date string YYYY-MM-DD
+  description: string | null;
+  submittedBy: string;
+  approved: boolean;
+  createdAt: Date | null;
+}
+
+export function formatAdaptationType(type: AdaptationType | null | undefined): string {
+  switch (type) {
+    case 'anime':
+      return 'Anime';
+    case 'live-action':
+      return 'Live-Action';
+    case 'film':
+      return 'Film';
+    case 'other':
+      return 'Other';
+    default:
+      return 'Adaptation';
+  }
+}
+
+export function formatAdaptationStatus(status: AdaptationStatus | null | undefined): string {
+  switch (status) {
+    case 'rumor':
+      return 'Rumor';
+    case 'announced':
+      return 'Announced';
+    case 'upcoming':
+      return 'Upcoming';
+    case 'released':
+      return 'Released';
+    default:
+      return 'None';
+  }
+}
+
+export function formatCalendarEventType(type: CalendarEventType): string {
+  switch (type) {
+    case 'chapter':
+      return 'Chapter';
+    case 'volume':
+      return 'Volume';
+    case 'anime_episode':
+      return 'Anime Episode';
+    case 'anime_season':
+      return 'Anime Season';
+    case 'hiatus':
+      return 'Hiatus';
+    case 'return':
+      return 'Return';
+  }
+}
+
+// =====================================================================
+// Phase 4B: Reading Diary, Title Alerts, Recommendations
+// =====================================================================
+
+export interface DiaryEntryRecord {
+  id: string;
+  userId: string;
+  titleId: string;
+  titleName: string;
+  entryDate: string; // YYYY-MM-DD
+  chaptersRead: number;
+  note: string | null;
+  containsSpoilers: boolean;
+  createdAt: Date | null;
+}
+
+export interface TitleFollowRecord {
+  id: string;
+  userId: string;
+  titleId: string;
+  createdAt: Date | null;
+}
+
+export interface RecommendedTitle {
+  title: TitleRecord;
+  score: number;
+  reason: string;
+  sharedGenres: string[];
+  sameType: boolean;
+}
+
+
 

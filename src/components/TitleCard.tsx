@@ -9,9 +9,10 @@ interface TitleCardProps {
   item: TitleRecord;
   compact?: boolean;
   shelfLabel?: string;
+  reasonChip?: string;
 }
 
-export function TitleCard({ item, compact = false, shelfLabel }: TitleCardProps) {
+export function TitleCard({ item, compact = false, shelfLabel, reasonChip }: TitleCardProps) {
   const reducedMotion = useReducedMotion();
   const visibleGenres = item.genres.slice(0, compact ? 2 : 3);
   const metaParts: string[] = [];
@@ -103,6 +104,12 @@ export function TitleCard({ item, compact = false, shelfLabel }: TitleCardProps)
               </span>
             )}
           </div>
+
+          {reasonChip && (
+            <p className="mt-0.5 text-[10px] font-medium text-[var(--accent-hover)] line-clamp-1 pt-1.5 border-t border-[#26263A]/80">
+              {reasonChip}
+            </p>
+          )}
         </div>
       </Link>
     </motion.div>

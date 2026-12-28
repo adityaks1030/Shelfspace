@@ -24,12 +24,17 @@ import {
   getTitlesByIdsBatch,
   getTotalTitlesCount,
   listAllRemainingTitles,
+  listRatingsByUser,
   listRecentRatings,
   listTitlesPage,
   listTitleStats,
   listTopWorldRatedTitles,
   listUserLibrary,
 } from '../lib/data';
+import {
+  buildPersonalizedRecommendations,
+  listRecentCommunityRatings,
+} from '../lib/phase4b';
 import { extractFriendlyError } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -118,6 +123,8 @@ export function BrowsePage() {
   const [libraryEntries, setLibraryEntries] = useState<LibraryEntryRecord[]>([]);
   const [titleStats, setTitleStats] = useState<TitleStatsRecord[]>([]);
   const [recentRatings, setRecentRatings] = useState<RatingRecord[]>([]);
+  const [userRatings, setUserRatings] = useState<RatingRecord[]>([]);
+  const [communityRatings, setCommunityRatings] = useState<RatingRecord[]>([]);
   const [popularTab, setPopularTab] = useState<'all' | 'manga' | 'manhwa' | 'novel'>('all');
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -235,6 +242,27 @@ export function BrowsePage() {
   useEffect(() => {
     void fetchInitialCatalog();
   }, [fetchInitialCatalog]);
+
+  // Load ratings for personalized recommendations when signed in
+  useEffect(() => {
+    if (!user) {
+      setUserRatings([]);
+      setCommunityRatings([]);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      listRatingsByUser(user.uid, 120).catch(() => [] as RatingRecord[]),
+      listRecentCommunityRatings(180).catch(() => [] as RatingRecord[]),
+    ]).then(([uRows, cRows]) => {
+      if (!active) return;
+      setUserRatings(uRows);
+      setCommunityRatings(cRows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const ensureAllLoaded = useCallback(async () => {
     if (allLoaded) return;
@@ -493,6 +521,20 @@ export function BrowsePage() {
 
     return { newAdditions, trending, popular, hiddenGems };
   }, [titles, shelfPool, activityMap, recentRatingsCountMap, popularTab, comparePopular]);
+
+  const personalizedRecs = useMemo(() => {
+    if (!user || libraryEntries.length === 0 || shelfPool.length === 0) {
+      return { forYou: [], becauseYouRead: [] };
+    }
+    return buildPersonalizedRecommendations({
+      catalog: shelfPool,
+      libraryEntries,
+      userRatings,
+      communityRatings,
+      userId: user.uid,
+      limitCount: 10,
+    });
+  }, [user, libraryEntries, shelfPool, userRatings, communityRatings]);
 
   const scrollToCatalog = () => {
     catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -912,6 +954,28 @@ export function BrowsePage() {
               emptyMessage="No hidden gems yet"
               emptySubtext="Titles with a world rating of 8.0+ and few or no community ratings appear here once outside Popular."
             />
+            {user && personalizedRecs.forYou.length > 0 && (
+              <DiscoveryShelf
+                title="Recommended for You"
+                subtitle="Matched to your favorite genres, formats, and similar readers — excluding titles in your library"
+                items={personalizedRecs.forYou.map((r) => ({
+                  item: r.title,
+                  reason: r.reason,
+                }))}
+              />
+            )}
+            {user &&
+              personalizedRecs.becauseYouRead.map((shelf) => (
+                <DiscoveryShelf
+                  key={shelf.source.id}
+                  title={`Because you read ${shelf.source.title}`}
+                  subtitle="Ranked by shared genres, format, and rating proximity"
+                  items={shelf.recommendations.map((r) => ({
+                    item: r.title,
+                    reason: r.reason,
+                  }))}
+                />
+              ))}
           </div>
         )}
 

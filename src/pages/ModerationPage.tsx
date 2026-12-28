@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
+  CalendarDays,
   Check,
+  Clapperboard,
   Database,
   Download,
   ExternalLink,
   Globe2,
+  ImagePlus,
   Loader2,
   Search,
   ShieldCheck,
   Tags,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { MotionPage } from '../components/MotionPage';
@@ -21,6 +26,10 @@ import { WorldRatingCsvPanel } from '../components/WorldRatingCsvPanel';
 import { FullBackfillPanel } from '../components/FullBackfillPanel';
 import { CatalogCleanupCard } from '../components/CatalogCleanupCard';
 import { SectionHeader } from '../components/SectionHeader';
+import { AdaptationBulkImportModal } from '../components/AdaptationBulkImportModal';
+import { CalendarEventBulkImportModal } from '../components/CalendarEventBulkImportModal';
+import { CoverBackfillModal } from '../components/CoverBackfillModal';
+import { CoverImage } from '../components/CoverImage';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -39,9 +48,23 @@ import {
   updateTitleWorldRating,
   type BackupCollectionName,
 } from '../lib/data';
+import {
+  approveAdaptation,
+  approveCalendarEvent,
+  listPendingAdaptations,
+  listPendingCalendarEvents,
+  rejectAdaptation,
+  rejectCalendarEvent,
+} from '../lib/phase4a';
+import { updateTitleCoverUrl } from '../lib/coverBackfill';
 import { extractFriendlyError } from '../lib/firebase';
 import {
   ADMIN_EMAIL,
+  formatAdaptationStatus,
+  formatAdaptationType,
+  formatCalendarEventType,
+  type AdaptationRecord,
+  type CalendarEventRecord,
   type ExternalDiscussionRecord,
   type TitleRecord,
   type TitleSuggestionRecord,
@@ -50,14 +73,30 @@ import {
 export function ModerationPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
 
   const [tab, setTab] = useState<'queue' | 'world' | 'backfill'>('queue');
   const [suggestions, setSuggestions] = useState<TitleSuggestionRecord[]>([]);
   const [pendingExternal, setPendingExternal] = useState<ExternalDiscussionRecord[]>([]);
+  const [pendingAdaptations, setPendingAdaptations] = useState<AdaptationRecord[]>([]);
+  const [pendingEvents, setPendingEvents] = useState<CalendarEventRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [adaptImportOpen, setAdaptImportOpen] = useState(false);
+  const [eventImportOpen, setEventImportOpen] = useState(false);
+  const [coverBackfillOpen, setCoverBackfillOpen] = useState(false);
+
+  useEffect(() => {
+    if (isAdmin && searchParams.get('importAdaptations') === '1') {
+      setTab('queue');
+      setAdaptImportOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('importAdaptations');
+      setSearchParams(next, { replace: true });
+    }
+  }, [isAdmin, searchParams, setSearchParams]);
 
   // World Rating editor state
   const [worldMode, setWorldMode] = useState<'scores' | 'full'>('scores');
@@ -66,6 +105,8 @@ export function ModerationPage() {
   const [worldLoading, setWorldLoading] = useState(false);
   const [worldQuery, setWorldQuery] = useState('');
   const [worldDrafts, setWorldDrafts] = useState<Record<string, { score: string; source: string }>>({});
+  const [coverDrafts, setCoverDrafts] = useState<Record<string, string>>({});
+  const [coverSavingId, setCoverSavingId] = useState<string | null>(null);
   const [worldSavingId, setWorldSavingId] = useState<string | null>(null);
 
   // Debug Seed activity & example rich data state
@@ -87,12 +128,16 @@ export function ModerationPage() {
     }
     setLoading(true);
     try {
-      const [pending, extNotes] = await Promise.all([
+      const [pending, extNotes, adaptList, eventList] = await Promise.all([
         listPendingSuggestions(),
         listPendingExternalDiscussions(),
+        listPendingAdaptations().catch(() => []),
+        listPendingCalendarEvents().catch(() => []),
       ]);
       setSuggestions(pending);
       setPendingExternal(extNotes);
+      setPendingAdaptations(adaptList);
+      setPendingEvents(eventList);
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not load moderation queue.'), 'error');
     } finally {
@@ -111,13 +156,16 @@ export function ModerationPage() {
       const { items } = await listAllRemainingTitles(null, 250);
       setWorldTitles(items);
       const drafts: Record<string, { score: string; source: string }> = {};
+      const covers: Record<string, string> = {};
       for (const item of items) {
         drafts[item.id] = {
           score: item.world_rating !== null ? String(item.world_rating) : '',
           source: item.world_rating_source ?? 'MAL',
         };
+        covers[item.id] = item.cover_url ?? '';
       }
       setWorldDrafts(drafts);
+      setCoverDrafts(covers);
       setWorldLoaded(true);
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not load titles for World Ratings.'), 'error');
@@ -181,6 +229,58 @@ export function ModerationPage() {
       showToast('External discussion note deleted.', 'info');
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not delete note.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApproveAdaptation = async (item: AdaptationRecord) => {
+    setBusyId(item.id);
+    try {
+      await approveAdaptation(item);
+      setPendingAdaptations((prev) => prev.filter((a) => a.id !== item.id));
+      showToast(`Approved adaptation "${item.adaptedTitleName}".`);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not approve adaptation.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectAdaptation = async (item: AdaptationRecord) => {
+    setBusyId(item.id);
+    try {
+      await rejectAdaptation(item.id);
+      setPendingAdaptations((prev) => prev.filter((a) => a.id !== item.id));
+      showToast('Adaptation submission rejected.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not reject adaptation.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApproveEvent = async (item: CalendarEventRecord) => {
+    setBusyId(item.id);
+    try {
+      await approveCalendarEvent(item);
+      setPendingEvents((prev) => prev.filter((e) => e.id !== item.id));
+      showToast(`Approved calendar event for "${item.titleName}".`);
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not approve calendar event.'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectEvent = async (item: CalendarEventRecord) => {
+    setBusyId(item.id);
+    try {
+      await rejectCalendarEvent(item.id);
+      setPendingEvents((prev) => prev.filter((e) => e.id !== item.id));
+      showToast('Calendar event rejected.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not reject calendar event.'), 'error');
     } finally {
       setBusyId(null);
     }
@@ -438,7 +538,7 @@ export function ModerationPage() {
           <p className="text-sm text-[#9CA3AF] mt-1 tabular-nums">
             {loading
               ? 'Loading pending items...'
-              : `${suggestions.length + pendingExternal.length} pending`}
+              : `${suggestions.length + pendingExternal.length + pendingAdaptations.length + pendingEvents.length} pending`}
           </p>
         </div>
 
@@ -453,7 +553,7 @@ export function ModerationPage() {
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
-            Queue ({suggestions.length + pendingExternal.length})
+            Queue ({suggestions.length + pendingExternal.length + pendingAdaptations.length + pendingEvents.length})
           </button>
           <button
             type="button"
@@ -478,6 +578,14 @@ export function ModerationPage() {
           >
             <Tags className="w-3.5 h-3.5" />
             Backfill &amp; Cleanup
+          </button>
+          <button
+            type="button"
+            onClick={() => setCoverBackfillOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1C1A30] hover:bg-[#272342] text-[#E5E2F8] border border-[#7C3AED]/35 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-[#A78BFA]" />
+            Backfill Missing Covers
           </button>
         </div>
       </div>
@@ -598,6 +706,26 @@ export function ModerationPage() {
 
       {tab === 'backfill' ? (
         <div className="space-y-8">
+          <section className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border border-[#7C3AED]/30">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
+                <ImagePlus className="w-4 h-4 text-[#A78BFA]" />
+                Backfill Missing Covers (AniList)
+              </h2>
+              <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
+                Automatically looks up missing cover images via the public AniList GraphQL API in
+                batches of 10 with a 1s delay. Never overwrites existing cover URLs.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCoverBackfillOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              Backfill Missing Covers
+            </button>
+          </section>
           <CatalogCleanupCard
             onDone={() => {
               setWorldLoaded(false);
@@ -736,88 +864,164 @@ export function ModerationPage() {
                     source: title.world_rating_source ?? 'MAL',
                   };
                   const saving = worldSavingId === title.id;
+                  const coverDraft = coverDrafts[title.id] ?? (title.cover_url ?? '');
+                  const coverSaving = coverSavingId === title.id;
                   return (
                     <article
                       key={title.id}
-                      className="rounded-2xl glass-surface p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                      className="rounded-2xl glass-surface p-4 flex flex-col gap-3 hover:border-[#8B5CF6]/40 transition-colors"
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <Link
-                          to={`/titles/${title.id}`}
-                          className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate block"
-                        >
-                          {title.title}
-                        </Link>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9CA3AF]">
-                          {title.author && <span>{title.author}</span>}
-                          <span className="tabular-nums text-[#E5E7EB]">
-                            World:{' '}
-                            {title.world_rating !== null
-                              ? `${title.world_rating.toFixed(1)} (${title.world_rating_source || 'External'})`
-                              : '—'}
-                          </span>
-                          <span className="tabular-nums text-[#A78BFA]">
-                            ReadSpace:{' '}
-                            {title.readspace_rating_count > 0
-                              ? `${title.readspace_rating_avg.toFixed(1)} (${title.readspace_rating_count})`
-                              : 'No ratings'}
-                          </span>
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <Link
+                            to={`/titles/${title.id}`}
+                            className="w-10 shrink-0 rounded-md overflow-hidden border border-[#26263A]"
+                          >
+                            <CoverImage
+                              src={title.cover_url}
+                              title={title.title}
+                              type={title.type}
+                              size="sm"
+                            />
+                          </Link>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <Link
+                              to={`/titles/${title.id}`}
+                              className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate block"
+                            >
+                              {title.title}
+                            </Link>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9CA3AF]">
+                              {title.author && <span>{title.author}</span>}
+                              <span className="tabular-nums text-[#E5E7EB]">
+                                World:{' '}
+                                {title.world_rating !== null
+                                  ? `${title.world_rating.toFixed(1)} (${title.world_rating_source || 'External'})`
+                                  : '—'}
+                              </span>
+                              <span className="tabular-nums text-[#A78BFA]">
+                                ReadSpace:{' '}
+                                {title.readspace_rating_count > 0
+                                  ? `${title.readspace_rating_avg.toFixed(1)} (${title.readspace_rating_count})`
+                                  : 'No ratings'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <input
+                            type="number"
+                            min="0"
+                            max="10"
+                            step="0.1"
+                            value={draft.score}
+                            onChange={(e) =>
+                              setWorldDrafts((prev) => ({
+                                ...prev,
+                                [title.id]: { ...draft, score: e.target.value },
+                              }))
+                            }
+                            placeholder="0-10"
+                            aria-label={`World rating for ${title.title}`}
+                            className="w-20 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none tabular-nums"
+                          />
+                          <input
+                            type="text"
+                            value={draft.source}
+                            onChange={(e) =>
+                              setWorldDrafts((prev) => ({
+                                ...prev,
+                                [title.id]: { ...draft, source: e.target.value },
+                              }))
+                            }
+                            placeholder="MAL"
+                            aria-label={`World rating source for ${title.title}`}
+                            className="w-28 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleWorldSave(title)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            {saving ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" />
+                            )}
+                            Save
+                          </button>
+                          {title.world_rating !== null && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleWorldClear(title)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {/* Manual Edit Cover URL Row */}
+                      <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#26263A]/70">
+                        <label
+                          htmlFor={`cover-url-${title.id}`}
+                          className="text-[11px] font-medium text-[#9CA3AF] whitespace-nowrap"
+                        >
+                          Edit Cover URL
+                        </label>
                         <input
-                          type="number"
-                          min="0"
-                          max="10"
-                          step="0.1"
-                          value={draft.score}
+                          id={`cover-url-${title.id}`}
+                          type="url"
+                          value={coverDraft}
                           onChange={(e) =>
-                            setWorldDrafts((prev) => ({
+                            setCoverDrafts((prev) => ({
                               ...prev,
-                              [title.id]: { ...draft, score: e.target.value },
+                              [title.id]: e.target.value,
                             }))
                           }
-                          placeholder="0-10"
-                          aria-label={`World rating for ${title.title}`}
-                          className="w-20 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none tabular-nums"
-                        />
-                        <input
-                          type="text"
-                          value={draft.source}
-                          onChange={(e) =>
-                            setWorldDrafts((prev) => ({
-                              ...prev,
-                              [title.id]: { ...draft, source: e.target.value },
-                            }))
-                          }
-                          placeholder="MAL"
-                          aria-label={`World rating source for ${title.title}`}
-                          className="w-28 px-2.5 py-1.5 text-xs text-[#F5F5F7] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
+                          placeholder="https://..."
+                          className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs text-[#F5F5F7] placeholder:text-[#6B7280] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
                         />
                         <button
                           type="button"
-                          disabled={saving}
-                          onClick={() => void handleWorldSave(title)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                          disabled={coverSaving}
+                          onClick={async () => {
+                            setCoverSavingId(title.id);
+                            try {
+                              const saved = await updateTitleCoverUrl(title.id, coverDraft);
+                              setWorldTitles((prev) =>
+                                prev.map((t) =>
+                                  t.id === title.id ? { ...t, cover_url: saved } : t,
+                                ),
+                              );
+                              setCoverDrafts((prev) => ({ ...prev, [title.id]: saved ?? '' }));
+                              showToast(
+                                saved
+                                  ? `Updated cover URL for "${title.title}".`
+                                  : `Cleared cover URL for "${title.title}".`,
+                              );
+                            } catch (err) {
+                              showToast(
+                                extractFriendlyError(err, 'Could not update cover URL.'),
+                                'error',
+                              );
+                            } finally {
+                              setCoverSavingId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                         >
-                          {saving ? (
+                          {coverSaving ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Check className="w-3.5 h-3.5" />
                           )}
-                          Save
+                          Save Cover
                         </button>
-                        {title.world_rating !== null && (
-                          <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => void handleWorldClear(title)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                          >
-                            Clear
-                          </button>
-                        )}
                       </div>
                     </article>
                   );
@@ -829,6 +1033,262 @@ export function ModerationPage() {
         </div>
       ) : (
         <div className="space-y-10">
+          {/* Pending Adaptations */}
+          <section className="space-y-4">
+            <SectionHeader
+              title={`Pending Adaptations (${pendingAdaptations.length})`}
+              subtitle="Approve to publish on /adaptations and update the source title's adaptation badge"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setAdaptImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Bulk Import Adaptations CSV
+                </button>
+              }
+            />
+            {loading ? (
+              <div className="h-24 rounded-2xl glass-surface animate-pulse" />
+            ) : pendingAdaptations.length === 0 ? (
+              <div className="rounded-2xl glass-surface p-5 text-xs text-[#9CA3AF] flex items-center gap-2">
+                <Clapperboard className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                No pending adaptation submissions.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingAdaptations.map((item) => {
+                  const busy = busyId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/titles/${item.sourceTitleId}`}
+                            className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate"
+                          >
+                            {item.adaptedTitleName}
+                          </Link>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-[#1C1A30] border border-[#7C3AED]/30 text-[#C4B5FD]">
+                            {formatAdaptationType(item.adaptationType)}
+                          </span>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-[#14141F] border border-[#26263A] text-[#D1D5DB]">
+                            {formatAdaptationStatus(item.status)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#9CA3AF]">
+                          Source:{' '}
+                          <Link
+                            to={`/titles/${item.sourceTitleId}`}
+                            className="text-[#C4B5FD] hover:underline"
+                          >
+                            {item.sourceTitleName}
+                          </Link>
+                          {item.studioOrProducer ? ` · ${item.studioOrProducer}` : ''}
+                          {item.releaseDate ? ` · ${item.releaseDate}` : ''}
+                        </p>
+                        {item.notes && (
+                          <p className="text-xs text-[#E5E7EB] leading-relaxed">{item.notes}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRejectAdaptation(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleApproveAdaptation(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#22C55E] hover:bg-[#16A34A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Pending Calendar Events */}
+          <section className="space-y-4">
+            <SectionHeader
+              title={`Pending Calendar Events (${pendingEvents.length})`}
+              subtitle="Approve user-submitted releases, anime episodes, hiatus notices, or return dates"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setEventImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Bulk Import Calendar Events CSV
+                </button>
+              }
+            />
+            {loading ? (
+              <div className="h-24 rounded-2xl glass-surface animate-pulse" />
+            ) : pendingEvents.length === 0 ? (
+              <div className="rounded-2xl glass-surface p-5 text-xs text-[#9CA3AF] flex items-center gap-2">
+                <CalendarDays className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                No pending calendar events.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingEvents.map((item) => {
+                  const busy = busyId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 hover:border-[#8B5CF6]/40 transition-colors"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/titles/${item.titleId}`}
+                            className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate"
+                          >
+                            {item.titleName}
+                          </Link>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-[#1C1A30] border border-[#7C3AED]/30 text-[#C4B5FD]">
+                            {formatCalendarEventType(item.eventType)}
+                          </span>
+                          <span className="text-xs font-mono text-[#D1D5DB] tabular-nums">
+                            {item.eventDate}
+                          </span>
+                        </div>
+                        {item.description && (
+                          <p className="text-xs text-[#E5E7EB] leading-relaxed">
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRejectEvent(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleApproveEvent(item)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#22C55E] hover:bg-[#16A34A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Pending Hiatus Reports */}
+          <section className="space-y-4">
+            <SectionHeader
+              title={`Pending Hiatus Reports (${suggestions.filter((s) => s.kind === 'hiatus').length})`}
+              subtitle="Approving sets the title status to Hiatus and saves its reason, dates, and delay note"
+            />
+            {loading ? (
+              <div className="h-24 rounded-2xl glass-surface animate-pulse" />
+            ) : suggestions.filter((s) => s.kind === 'hiatus').length === 0 ? (
+              <div className="rounded-2xl glass-surface p-5 text-xs text-[#9CA3AF] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                No pending hiatus or delay reports.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {suggestions
+                  .filter((s) => s.kind === 'hiatus')
+                  .map((item) => {
+                    const busy = busyId === item.id;
+                    return (
+                      <article
+                        key={item.id}
+                        className="rounded-2xl glass-surface border border-amber-400/25 p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 hover:border-amber-400/50 transition-colors"
+                      >
+                        <div className="space-y-2 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to={`/titles/${item.title_id}`}
+                              className="text-sm font-semibold text-[#F5F5F7] hover:text-[#C4B5FD] transition-colors truncate"
+                            >
+                              {item.title_name}
+                            </Link>
+                            <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200">
+                              Hiatus Report
+                            </span>
+                          </div>
+                          <div className="space-y-1 text-xs text-[#E5E7EB]">
+                            {item.hiatus_reason && (
+                              <p>
+                                <span className="text-[#9CA3AF]">Reason:</span>{' '}
+                                {item.hiatus_reason}
+                              </p>
+                            )}
+                            {(item.hiatus_start_date || item.expected_return_date) && (
+                              <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-[#D1D5DB]">
+                                {item.hiatus_start_date && (
+                                  <span>Started: {item.hiatus_start_date}</span>
+                                )}
+                                {item.expected_return_date && (
+                                  <span>Expected return: {item.expected_return_date}</span>
+                                )}
+                              </p>
+                            )}
+                            {item.delay_note && (
+                              <p className="text-[#9CA3AF] leading-relaxed">
+                                {item.delay_note}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReject(item)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-rose-200 bg-[#0A0A0F]/80 hover:bg-rose-500/15 border border-[#26263A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleApprove(item)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#22C55E] hover:bg-[#16A34A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Approve
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+
           <section className="space-y-4">
             <SectionHeader
               title="Pending Suggestions"
@@ -844,7 +1304,7 @@ export function ModerationPage() {
                   />
                 ))}
               </div>
-            ) : suggestions.length === 0 ? (
+            ) : suggestions.filter((s) => s.kind !== 'hiatus').length === 0 ? (
               <EmptyState
                 icon={ShieldCheck}
                 title="All caught up"
@@ -852,7 +1312,9 @@ export function ModerationPage() {
               />
             ) : (
               <div className="space-y-4">
-                {suggestions.map((item) => {
+                {suggestions
+                  .filter((s) => s.kind !== 'hiatus')
+                  .map((item) => {
                   const busy = busyId === item.id;
                   const badgeText =
                     item.kind === 'where_to_read'
@@ -1068,6 +1530,27 @@ export function ModerationPage() {
           </section>
         </div>
       )}
+
+      <AdaptationBulkImportModal
+        open={adaptImportOpen}
+        onClose={() => setAdaptImportOpen(false)}
+        onImported={() => void fetchQueue()}
+      />
+      <CalendarEventBulkImportModal
+        open={eventImportOpen}
+        onClose={() => setEventImportOpen(false)}
+        onImported={() => void fetchQueue()}
+      />
+      <CoverBackfillModal
+        open={coverBackfillOpen}
+        onClose={() => setCoverBackfillOpen(false)}
+        onUpdated={(updates) => {
+          setWorldTitles((prev) =>
+            prev.map((t) => (updates[t.id] ? { ...t, cover_url: updates[t.id] } : t)),
+          );
+          setCoverDrafts((prev) => ({ ...prev, ...updates }));
+        }}
+      />
     </MotionPage>
   );
 }

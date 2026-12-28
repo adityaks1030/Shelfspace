@@ -33,6 +33,7 @@ import {
   listUserLibrary,
 } from '../lib/data';
 import { listAllBadges, listUserBadges } from '../lib/social3c';
+import { getAccentPalette } from '../lib/theme';
 import {
   ADMIN_EMAIL,
   formatRelativeTime,
@@ -245,10 +246,26 @@ export function PublicProfilePage() {
     ? profile.created_at.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
     : 'Member';
 
+  const accentPalette = getAccentPalette(profile.accentColor);
+
   return (
     <MotionPage className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
       {/* Header Card */}
-      <section className="rounded-2xl bg-[#14141F] border border-[#26263A] p-6 sm:p-8 space-y-6">
+      <section
+        className="rounded-2xl bg-[#14141F] border overflow-hidden"
+        style={{ borderColor: `rgba(${accentPalette.borderRgb}, 0.35)` }}
+      >
+        {profile.profileBannerUrl && (
+          <div className="relative h-36 sm:h-48 w-full overflow-hidden bg-[#0E0E17]">
+            <img
+              src={profile.profileBannerUrl}
+              alt={`${profile.username}'s banner`}
+              className="h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#14141F] via-[#14141F]/35 to-transparent" />
+          </div>
+        )}
+        <div className="p-6 sm:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-start gap-5 sm:gap-6">
           <UserAvatar
             name={profile.username}
@@ -397,6 +414,7 @@ export function PublicProfilePage() {
             </div>
           </div>
         )}
+        </div>
       </section>
 
       {/* Tabs */}

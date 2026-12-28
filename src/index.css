@@ -15,6 +15,13 @@
 }
 
 @layer base {
+  :root {
+    --accent: #7c3aed;
+    --accent-hover: #8b5cf6;
+    --accent-soft: #c4b5fd;
+    --accent-rgb: 124, 58, 237;
+  }
+
   html {
     background-color: #0a0a0f;
     color: #f5f5f7;
@@ -31,7 +38,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid #8b5cf6;
+    outline: 2px solid var(--accent-hover);
     outline-offset: 2px;
   }
 
@@ -40,6 +47,19 @@
   select {
     color-scheme: dark;
   }
+}
+
+.accent-bg {
+  background-color: var(--accent);
+}
+.accent-bg:hover {
+  background-color: var(--accent-hover);
+}
+.accent-text {
+  color: var(--accent-soft);
+}
+.accent-border {
+  border-color: rgba(var(--accent-rgb), 0.35);
 }
 
 @keyframes meshDrift {

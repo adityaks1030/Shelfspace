@@ -79,7 +79,8 @@ function mapNotificationDoc(id: string, data: Record<string, unknown>): Notifica
     rawType === 'review_reply' ||
     rawType === 'challenge_update' ||
     rawType === 'badge_earned' ||
-    rawType === 'friend_activity'
+    rawType === 'friend_activity' ||
+    rawType === 'title_update'
       ? rawType
       : 'challenge_update';
 
