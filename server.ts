@@ -8,12 +8,21 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const USER_AGENT = 'ReadSpace/1.0 (cover-backfill)';
+const USER_AGENT = 'ReadSpace/1.0 (cover-backfill; contact@readspace.app)';
+const OPENLIBRARY_COVER_PREFIX = 'https://covers.openlibrary.org/';
+const MANGADEX_HEADERS: Record<string, string> = {
+  Accept: 'application/json',
+  'User-Agent': USER_AGENT,
+};
 const UPSTREAM_TIMEOUT_MS = 10_000;
+const JIKAN_TIMEOUT_MS = 4_000;
+const JIKAN_CIRCUIT_BREAKER_MS = 5 * 60 * 1000;
 const MAX_SEARCH_LENGTH = 200;
 
+let jikanUnreachableUntil = 0;
+
 type NormalizedMediaType = 'manga' | 'manhwa' | 'manhua' | 'comic' | 'novel';
-type CoverSource = 'mangadex' | 'openlibrary' | 'googlebooks';
+type CoverSource = 'jikan' | 'myanimelist' | 'mangadex' | 'openlibrary' | 'googlebooks';
 
 interface CoverSearchHit {
   url: string;
@@ -48,6 +57,39 @@ function sanitizeImageUrl(raw: unknown, upgradeHttp = false): string | null {
   }
 }
 
+function isValidMalCoverUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'cdn.myanimelist.net'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidOpenLibraryCoverUrl(url: string): boolean {
+  return url.startsWith(OPENLIBRARY_COVER_PREFIX);
+}
+
+function isValidGoogleBooksCoverUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'books.google.com' ||
+      host.endsWith('.books.google.com') ||
+      host === 'books.googleusercontent.com' ||
+      host.endsWith('.books.googleusercontent.com') ||
+      host.includes('books.google.')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function normalizeMediaType(raw: unknown): NormalizedMediaType {
   if (typeof raw !== 'string') return 'manga';
   const lower = raw.trim().toLowerCase();
@@ -77,13 +119,14 @@ async function fetchJsonWithTimeout<T>(
   url: string,
   provider: string,
   extraHeaders: Record<string, string> = {},
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
 ): Promise<FetchResult<T>> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, UPSTREAM_TIMEOUT_MS);
+  }, timeoutMs);
 
   try {
     const res = await fetch(url, {
@@ -129,7 +172,7 @@ async function fetchJsonWithTimeout<T>(
         data: null,
         error: {
           status: 504,
-          error: `Timeout contacting ${provider} after ${UPSTREAM_TIMEOUT_MS / 1000}s`,
+          error: `Timeout contacting ${provider} after ${Math.round(timeoutMs / 1000)}s`,
           retryAfter: null,
         },
       };
@@ -148,182 +191,304 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-interface MangaDexRelationship {
-  id?: string;
-  type?: string;
-  attributes?: {
-    fileName?: string;
-  };
-}
-
-interface MangaDexMangaItem {
-  id?: string;
-  attributes?: {
-    title?: Record<string, string>;
-    altTitles?: Array<Record<string, string>>;
-    originalLanguage?: string | null;
-  };
-  relationships?: MangaDexRelationship[];
-}
-
-interface MangaDexSearchResponse {
-  data?: MangaDexMangaItem[];
-}
-
-interface MangaDexCoverListResponse {
-  data?: Array<{
-    attributes?: {
-      fileName?: string;
+interface JikanMangaItem {
+  mal_id?: number;
+  type?: string | null;
+  title?: string | null;
+  title_english?: string | null;
+  title_japanese?: string | null;
+  title_synonyms?: string[] | null;
+  titles?: Array<{ type?: string; title?: string }> | null;
+  images?: {
+    jpg?: {
+      image_url?: string | null;
+      large_image_url?: string | null;
     };
-  }>;
+  };
 }
 
-function collectMangaDexTitles(item: MangaDexMangaItem): string[] {
-  const out: string[] = [];
-  if (item.attributes?.title && typeof item.attributes.title === 'object') {
-    for (const v of Object.values(item.attributes.title)) {
-      if (typeof v === 'string' && v.trim()) out.push(v.trim());
+interface JikanSearchResponse {
+  data?: JikanMangaItem[];
+}
+
+function stripAfterColon(raw: string): string {
+  const idx = raw.search(/[:：]/);
+  if (idx <= 0) return '';
+  const prefix = raw.slice(0, idx).trim();
+  return prefix.length >= 3 && prefix.toLowerCase() !== raw.trim().toLowerCase() ? prefix : '';
+}
+
+function collectJikanTitles(item: JikanMangaItem): { primary: string[]; all: string[] } {
+  const primary: string[] = [];
+  const all: string[] = [];
+  for (const t of [item.title, item.title_english]) {
+    if (typeof t === 'string' && t.trim()) {
+      primary.push(t.trim());
+      all.push(t.trim());
     }
   }
-  if (Array.isArray(item.attributes?.altTitles)) {
-    for (const obj of item.attributes.altTitles) {
-      if (!obj || typeof obj !== 'object') continue;
-      for (const v of Object.values(obj)) {
-        if (typeof v === 'string' && v.trim()) out.push(v.trim());
+  if (typeof item.title_japanese === 'string' && item.title_japanese.trim()) {
+    all.push(item.title_japanese.trim());
+  }
+  if (Array.isArray(item.title_synonyms)) {
+    for (const s of item.title_synonyms) {
+      if (typeof s === 'string' && s.trim()) all.push(s.trim());
+    }
+  }
+  if (Array.isArray(item.titles)) {
+    for (const entry of item.titles) {
+      if (typeof entry?.title === 'string' && entry.title.trim()) {
+        all.push(entry.title.trim());
       }
     }
   }
-  return out;
+  return { primary, all };
 }
 
-function pickMangaDexDisplayTitle(item: MangaDexMangaItem, fallback: string): string {
-  const titleObj = item.attributes?.title;
-  if (!titleObj || typeof titleObj !== 'object') return fallback;
-  return (
-    titleObj.en ||
-    titleObj['ja-ro'] ||
-    titleObj['ko-ro'] ||
-    Object.values(titleObj)[0] ||
-    fallback
-  );
-}
-
-function matchesExpectedOriginalLanguage(
-  type: NormalizedMediaType,
-  origLang: string | null | undefined,
+function matchesExpectedJikanType(
+  requested: NormalizedMediaType,
+  jikanType: string | null | undefined,
 ): boolean {
-  if (!origLang) return false;
-  const lc = origLang.trim().toLowerCase();
-  if (type === 'manga') return lc === 'ja' || lc === 'jp';
-  if (type === 'manhwa') return lc === 'ko';
-  if (type === 'manhua') return lc === 'zh' || lc === 'zh-hk' || lc === 'zh-ro';
-  if (type === 'comic') return lc === 'en';
+  if (!jikanType) return false;
+  const jt = jikanType.trim().toLowerCase();
+  if (requested === 'manga') return jt === 'manga';
+  if (requested === 'manhwa') return jt === 'manhwa';
+  if (requested === 'manhua') return jt === 'manhua';
+  if (requested === 'comic') return jt === 'manga' || jt === 'one-shot';
   return false;
 }
 
-function scoreMangaDexCandidate(
+function scoreJikanCandidate(
   search: string,
-  type: NormalizedMediaType,
-  item: MangaDexMangaItem,
-): number {
+  requestedType: NormalizedMediaType,
+  item: JikanMangaItem,
+): { total: number; titleScore: number } {
   const normSearch = normalizeTitleForStrictMatch(search);
-  const allTitles = collectMangaDexTitles(item);
-  const primaryTitle = item.attributes?.title
-    ? Object.values(item.attributes.title).filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
-    : [];
+  const shortRaw = stripAfterColon(search);
+  const normShort = shortRaw ? normalizeTitleForStrictMatch(shortRaw) : '';
+  const { primary, all } = collectJikanTitles(item);
 
   let bestTitleScore = 0;
-  for (const raw of allTitles) {
+  for (const raw of all) {
     const normCand = normalizeTitleForStrictMatch(raw);
     if (!normCand) continue;
-    const isPrimary = primaryTitle.includes(raw);
+    const isPrimary = primary.includes(raw);
     if (normCand === normSearch) {
-      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 110 : 100);
+      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 120 : 105);
+    } else if (normShort && normCand === normShort) {
+      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 80 : 70);
     } else if (normCand.startsWith(normSearch) || normSearch.startsWith(normCand)) {
-      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 45 : 40);
-    } else if (` ${normCand} `.includes(` ${normSearch} `) || normCand.includes(normSearch)) {
-      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 25 : 20);
+      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 48 : 40);
+    } else if (` ${normCand} `.includes(` ${normSearch} `)) {
+      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 32 : 25);
+    } else if (normCand.includes(normSearch)) {
+      bestTitleScore = Math.max(bestTitleScore, isPrimary ? 22 : 18);
     }
   }
 
-  let bonus = 0;
-  if (matchesExpectedOriginalLanguage(type, item.attributes?.originalLanguage)) {
-    bonus += 15;
+  if (bestTitleScore === 0) {
+    return { total: 0, titleScore: 0 };
   }
-  const rels = Array.isArray(item.relationships) ? item.relationships : [];
-  if (rels.some((r) => r?.type === 'cover_art' && typeof r.attributes?.fileName === 'string' && r.attributes.fileName.trim())) {
+
+  let bonus = 0;
+  const jt = (item.type ?? '').trim().toLowerCase();
+  if (matchesExpectedJikanType(requestedType, jt)) {
+    bonus += 15;
+  } else if (jt === 'light novel' || jt === 'novel') {
+    bonus -= 20;
+  }
+
+  const jpg = item.images?.jpg;
+  if (jpg?.large_image_url || jpg?.image_url) {
     bonus += 5;
   }
-  return bestTitleScore + bonus;
+
+  return { total: bestTitleScore + bonus, titleScore: bestTitleScore };
 }
 
-async function searchMangaDexCover(
+interface MalPrefixItem {
+  id?: number;
+  type?: string;
+  name?: string;
+  image_url?: string;
+  payload?: {
+    media_type?: string;
+  };
+  es_score?: number;
+}
+
+interface MalPrefixResponse {
+  categories?: Array<{
+    type?: string;
+    items?: MalPrefixItem[];
+  }>;
+}
+
+function upgradeMalPrefixImageUrl(raw: string | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/cdn\.myanimelist\.net\/r\/\d+x\d+\/images\//i, 'https://cdn.myanimelist.net/images/')
+    .replace(/\?.*$/, '');
+  const sanitized = sanitizeImageUrl(cleaned, true);
+  if (!sanitized || !isValidMalCoverUrl(sanitized)) return null;
+  // Prefer high-res "l.jpg" variant matching Jikan's large_image_url
+  const large = sanitized.replace(/(\.[a-z]+)$/i, 'l$1');
+  return isValidMalCoverUrl(large) ? large : sanitized;
+}
+
+async function searchMalPrefixFallback(
   search: string,
   type: NormalizedMediaType,
 ): Promise<{ hit: CoverSearchHit | null; error: UpstreamError | null; reason?: string }> {
-  const encoded = encodeURIComponent(search);
-  const url = `https://api.mangadex.org/manga?title=${encoded}&limit=5&includes[]=cover_art`;
-
-  const result = await fetchJsonWithTimeout<MangaDexSearchResponse>(url, 'MangaDex');
+  const url = `https://myanimelist.net/search/prefix.json?type=manga&keyword=${encodeURIComponent(search)}&v=1`;
+  const result = await fetchJsonWithTimeout<MalPrefixResponse>(
+    url,
+    'MyAnimeList',
+    MANGADEX_HEADERS,
+  );
   if (result.error) {
     return { hit: null, error: result.error };
   }
 
-  const list = Array.isArray(result.data?.data)
-    ? result.data.data.filter((item) => typeof item?.id === 'string' && item.id.trim().length > 0)
-    : [];
-
-  if (list.length === 0) {
-    return { hit: null, error: null, reason: 'No matching manga found on MangaDex' };
+  const rawItems = result.data?.categories?.[0]?.items;
+  const items = Array.isArray(rawItems) ? rawItems : [];
+  if (items.length === 0) {
+    return { hit: null, error: null, reason: 'No matching manga found on MyAnimeList' };
   }
 
-  const ranked = [...list].sort(
-    (a, b) => scoreMangaDexCandidate(search, type, b) - scoreMangaDexCandidate(search, type, a),
-  );
-  const best = ranked[0];
-  const mangaId = best.id!.trim();
+  const normSearch = normalizeTitleForStrictMatch(search);
+  const shortRaw = stripAfterColon(search);
+  const normShort = shortRaw ? normalizeTitleForStrictMatch(shortRaw) : '';
 
-  const rels = Array.isArray(best.relationships) ? best.relationships : [];
-  const coverRel = rels.find((r) => r?.type === 'cover_art');
+  const candidates = items.filter((item) => {
+    const media = (item.payload?.media_type ?? '').trim().toLowerCase();
+    if (media === 'doujinshi' || media === 'light novel' || media === 'novel') return false;
+    return Boolean(upgradeMalPrefixImageUrl(item.image_url));
+  });
 
-  let fileName =
-    typeof coverRel?.attributes?.fileName === 'string'
-      ? coverRel.attributes.fileName.trim()
-      : '';
-
-  // Fallback per spec: query /cover?manga[]={mangaId}&limit=1 if relationship/fileName missing
-  if (!fileName) {
-    const coverListRes = await fetchJsonWithTimeout<MangaDexCoverListResponse>(
-      `https://api.mangadex.org/cover?manga[]=${encodeURIComponent(mangaId)}&limit=1`,
-      'MangaDex',
-    );
-    if (coverListRes.error) {
-      return { hit: null, error: coverListRes.error };
-    }
-    const firstCover = Array.isArray(coverListRes.data?.data) ? coverListRes.data.data[0] : undefined;
-    fileName =
-      typeof firstCover?.attributes?.fileName === 'string'
-        ? firstCover.attributes.fileName.trim()
-        : '';
+  if (candidates.length === 0) {
+    return { hit: null, error: null, reason: 'No non-novel MyAnimeList match found' };
   }
 
-  if (!fileName) {
-    return { hit: null, error: null, reason: 'MangaDex cover_art missing fileName' };
+  const ranked = candidates
+    .map((item) => {
+      const name = (item.name ?? '').trim();
+      const normName = normalizeTitleForStrictMatch(name);
+      const es = typeof item.es_score === 'number' && Number.isFinite(item.es_score) ? item.es_score : 0;
+      let score = 0;
+      if (normName && normName === normSearch) score += 120;
+      else if (normShort && normName === normShort) score += 80;
+      else if (normName && (normName.startsWith(normSearch) || normSearch.startsWith(normName))) score += 45;
+      else if (normName && ` ${normName} `.includes(` ${normSearch} `)) score += 30;
+      else if (es >= 70) {
+        // High-confidence MAL search alias match (e.g. English title -> romaji name like Sousou no Frieren)
+        score += 25;
+      }
+
+      if (score === 0) return { item, total: 0, matched: false };
+
+      if (matchesExpectedJikanType(type, item.payload?.media_type)) score += 15;
+      score += Math.min(20, es / 10);
+      return { item, total: score, matched: true };
+    })
+    .filter((entry) => entry.matched)
+    .sort((a, b) => b.total - a.total);
+
+  const best = ranked[0]?.item;
+  if (!best) {
+    return { hit: null, error: null, reason: 'No strong title match on MyAnimeList' };
   }
 
-  const coverUrl = sanitizeImageUrl(
-    `https://uploads.mangadex.org/covers/${encodeURIComponent(mangaId)}/${encodeURIComponent(fileName)}.512.jpg`,
-    true,
-  );
-  if (!coverUrl) {
-    return { hit: null, error: null, reason: 'Invalid MangaDex cover URL' };
+  const coverUrl = upgradeMalPrefixImageUrl(best.image_url);
+  if (!coverUrl || !isValidMalCoverUrl(coverUrl)) {
+    return { hit: null, error: null, reason: 'Invalid non-MyAnimeList cover URL' };
   }
 
   return {
     hit: {
       url: coverUrl,
-      source: 'mangadex',
-      matchedTitle: pickMangaDexDisplayTitle(best, search),
+      source: 'myanimelist',
+      matchedTitle: (best.name ?? search).trim() || search,
+    },
+    error: null,
+  };
+}
+
+async function searchJikanCover(
+  search: string,
+  type: NormalizedMediaType,
+): Promise<{ hit: CoverSearchHit | null; error: UpstreamError | null; reason?: string }> {
+  // Use circuit breaker if Jikan recently timed out / was unreachable from this server
+  if (Date.now() < jikanUnreachableUntil) {
+    return searchMalPrefixFallback(search, type);
+  }
+
+  const encoded = encodeURIComponent(search);
+  const url = `https://api.jikan.moe/v4/manga?q=${encoded}&limit=5`;
+
+  const result = await fetchJsonWithTimeout<JikanSearchResponse>(
+    url,
+    'Jikan (MyAnimeList)',
+    MANGADEX_HEADERS,
+    JIKAN_TIMEOUT_MS,
+  );
+  if (result.error) {
+    if (result.error.status === 504 || result.error.status === 502) {
+      jikanUnreachableUntil = Date.now() + JIKAN_CIRCUIT_BREAKER_MS;
+      return searchMalPrefixFallback(search, type);
+    }
+    return { hit: null, error: result.error };
+  }
+
+  const rawList = Array.isArray(result.data?.data) ? result.data.data : [];
+  if (rawList.length === 0) {
+    return { hit: null, error: null, reason: 'No matching manga found on Jikan (MyAnimeList)' };
+  }
+
+  // Exclude doujinshi and entries without a valid cdn.myanimelist.net image URL
+  const candidates = rawList.filter((item) => {
+    const jt = (item?.type ?? '').trim().toLowerCase();
+    if (jt === 'doujinshi') return false;
+    const rawUrl = item?.images?.jpg?.large_image_url || item?.images?.jpg?.image_url || '';
+    const clean = sanitizeImageUrl(rawUrl, true);
+    return Boolean(clean && isValidMalCoverUrl(clean));
+  });
+
+  if (candidates.length === 0) {
+    return { hit: null, error: null, reason: 'No valid cdn.myanimelist.net cover found on Jikan' };
+  }
+
+  const scored = candidates
+    .map((item) => ({ item, ...scoreJikanCandidate(search, type, item) }))
+    .filter((entry) => entry.titleScore >= 18)
+    .sort((a, b) => b.total - a.total);
+
+  const best = scored[0]?.item;
+  if (!best) {
+    return {
+      hit: null,
+      error: null,
+      reason: 'No strong title match on Jikan (MyAnimeList)',
+    };
+  }
+
+  const rawUrl = best.images?.jpg?.large_image_url || best.images?.jpg?.image_url || '';
+  const coverUrl = sanitizeImageUrl(rawUrl, true);
+  if (!coverUrl || !isValidMalCoverUrl(coverUrl)) {
+    return { hit: null, error: null, reason: 'Invalid non-MyAnimeList cover URL' };
+  }
+
+  const matchedTitle =
+    (typeof best.title_english === 'string' && best.title_english.trim()) ||
+    (typeof best.title === 'string' && best.title.trim()) ||
+    search;
+
+  return {
+    hit: {
+      url: coverUrl,
+      source: 'jikan',
+      matchedTitle,
     },
     error: null,
   };
@@ -397,7 +562,7 @@ async function searchNovelCover(
       const candidateTitle = typeof doc?.title === 'string' ? doc.title.trim() : '';
       if (!candidateTitle || !isStrongNovelTitleMatch(search, candidateTitle)) continue;
       const coverUrl = extractOpenLibraryCoverUrl(doc?.cover_i);
-      if (!coverUrl) continue;
+      if (!coverUrl || !isValidOpenLibraryCoverUrl(coverUrl)) continue;
       matchingHits.push({
         hit: { url: coverUrl, source: 'openlibrary', matchedTitle: candidateTitle },
         exact: normalizeTitleForStrictMatch(candidateTitle) === normSearch,
@@ -432,7 +597,7 @@ async function searchNovelCover(
 
     const rawThumb = volume?.imageLinks?.thumbnail || volume?.imageLinks?.smallThumbnail || null;
     const cleanThumb = sanitizeImageUrl(rawThumb, true);
-    if (!cleanThumb) continue;
+    if (!cleanThumb || !isValidGoogleBooksCoverUrl(cleanThumb)) continue;
 
     gbMatches.push({
       hit: {
@@ -473,7 +638,7 @@ async function handleCoverSearch(req: Request, res: Response): Promise<void> {
   const result =
     params.type === 'novel'
       ? await searchNovelCover(params.search)
-      : await searchMangaDexCover(params.search, params.type);
+      : await searchJikanCover(params.search, params.type);
 
   if (result.error) {
     if (result.error.retryAfter) {
@@ -496,6 +661,23 @@ async function handleCoverSearch(req: Request, res: Response): Promise<void> {
       source: null,
       matchedTitle: null,
       reason: result.reason || 'No match',
+    });
+    return;
+  }
+
+  const isAllowedUrl =
+    params.type === 'novel'
+      ? isValidOpenLibraryCoverUrl(result.hit.url) || isValidGoogleBooksCoverUrl(result.hit.url)
+      : isValidMalCoverUrl(result.hit.url);
+
+  if (!isAllowedUrl) {
+    res.status(200).json({
+      ok: true,
+      found: false,
+      url: null,
+      source: null,
+      matchedTitle: null,
+      reason: 'Rejected invalid cover URL',
     });
     return;
   }

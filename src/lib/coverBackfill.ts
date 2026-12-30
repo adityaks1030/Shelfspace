@@ -1,4 +1,4 @@
-import { doc, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { sanitizeHttpUrl, type TitleRecord } from '../types/readspace';
 
@@ -6,11 +6,78 @@ const COVER_SEARCH_ENDPOINT = '/api/cover-search';
 const REQUEST_TIMEOUT_MS = 18_000;
 const RETRY_BACKOFFS_MS = [2000, 5000] as const;
 
+export const MAL_COVER_PREFIX = 'https://cdn.myanimelist.net/';
+export const MANGADEX_COVER_PREFIX = 'https://uploads.mangadex.org/covers/';
+export const OPENLIBRARY_COVER_PREFIX = 'https://covers.openlibrary.org/';
+export const VALID_COVER_PREFIXES = [
+  MAL_COVER_PREFIX,
+  MANGADEX_COVER_PREFIX,
+  OPENLIBRARY_COVER_PREFIX,
+] as const;
+
 export function hasNonEmptyCover(url: string | null | undefined): boolean {
   return typeof url === 'string' && url.trim().length > 0;
 }
 
-export type CoverSource = 'mangadex' | 'openlibrary' | 'googlebooks';
+export function isValidCoverUrl(url: string | null | undefined): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return VALID_COVER_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function hasInvalidNonEmptyCover(url: string | null | undefined): boolean {
+  return hasNonEmptyCover(url) && !isValidCoverUrl(url);
+}
+
+export function isValidMangaDexCoverUrl(url: string | null | undefined): boolean {
+  return typeof url === 'string' && url.trim().startsWith(MANGADEX_COVER_PREFIX);
+}
+
+export function isValidOpenLibraryCoverUrl(url: string | null | undefined): boolean {
+  return typeof url === 'string' && url.trim().startsWith(OPENLIBRARY_COVER_PREFIX);
+}
+
+export function isValidGoogleBooksCoverUrl(url: string | null | undefined): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'books.google.com' ||
+      host.endsWith('.books.google.com') ||
+      host === 'books.googleusercontent.com' ||
+      host.endsWith('.books.googleusercontent.com') ||
+      host.includes('books.google.')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isValidMalCoverUrl(url: string | null | undefined): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'cdn.myanimelist.net'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isValidNovelCoverUrl(url: string | null | undefined): boolean {
+  return isValidOpenLibraryCoverUrl(url) || isValidGoogleBooksCoverUrl(url);
+}
+
+export type CoverSource = 'jikan' | 'myanimelist' | 'mangadex' | 'openlibrary' | 'googlebooks';
 
 export type CoverFetchOutcome =
   | { status: 'found'; url: string; matchedTitle: string; source: CoverSource }
@@ -193,11 +260,21 @@ export async function fetchCoverForTitle(
       return { status: 'not_found', reason: 'No valid image URL returned' };
     }
 
+    const isNovel = titleType === 'novel';
+    if (isNovel ? !isValidNovelCoverUrl(cleanUrl) : !isValidMalCoverUrl(cleanUrl)) {
+      return {
+        status: 'not_found',
+        reason: isNovel
+          ? 'Rejected invalid novel cover URL'
+          : 'Rejected non-MyAnimeList cover URL',
+      };
+    }
+
     return {
       status: 'found',
       url: cleanUrl,
       matchedTitle: json.matchedTitle || search,
-      source: json.source || (titleType === 'novel' ? 'openlibrary' : 'mangadex'),
+      source: json.source || (isNovel ? 'openlibrary' : 'jikan'),
     };
   }
 
@@ -400,3 +477,143 @@ export async function clearMismatchedNovelCovers(params: {
   };
 }
 
+export interface ClearInvalidCoversResult {
+  keptCount: number;
+  clearedCount: number;
+  clearedIds: string[];
+  failed: Array<{ id: string; title: string; reason: string }>;
+}
+
+export async function clearInvalidCovers(params: {
+  catalog: TitleRecord[];
+  signal?: AbortSignal;
+  onProgress?: (done: number, total: number, currentTitle: string) => void;
+}): Promise<ClearInvalidCoversResult> {
+  const { catalog, signal, onProgress } = params;
+  const targets = catalog.filter((item) => hasInvalidNonEmptyCover(item.cover_url));
+  const keptCount = catalog.filter((item) => isValidCoverUrl(item.cover_url)).length;
+  const clearedIds: string[] = [];
+  const failed: Array<{ id: string; title: string; reason: string }> = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    if (signal?.aborted) break;
+    const item = targets[i];
+    // Never wipe a valid cover
+    if (isValidCoverUrl(item.cover_url)) continue;
+
+    onProgress?.(i, targets.length, item.title);
+    try {
+      await updateTitleCoverUrl(item.id, null);
+      clearedIds.push(item.id);
+    } catch (err) {
+      failed.push({
+        id: item.id,
+        title: item.title,
+        reason: err instanceof Error ? err.message : 'Failed to clear invalid cover_url',
+      });
+    }
+    onProgress?.(i + 1, targets.length, item.title);
+  }
+
+  return {
+    keptCount,
+    clearedCount: clearedIds.length,
+    clearedIds,
+    failed,
+  };
+}
+
+export interface ClearAllCoversPreview {
+  totalDocs: number;
+  toUpdateCount: number;
+  alreadyNullCount: number;
+  targetIds: string[];
+}
+
+export async function previewClearAllCovers(): Promise<ClearAllCoversPreview> {
+  const path = 'titles';
+  try {
+    const snap = await getDocs(collection(db, path));
+    const targetIds: string[] = [];
+    let alreadyNullCount = 0;
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      if (data.cover_url === null) {
+        alreadyNullCount += 1;
+      } else {
+        targetIds.push(d.id);
+      }
+    }
+    return {
+      totalDocs: snap.size,
+      toUpdateCount: targetIds.length,
+      alreadyNullCount,
+      targetIds,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface ClearAllCoversResult {
+  totalDocs: number;
+  updatedCount: number;
+  alreadyNullCount: number;
+  clearedIds: string[];
+  failed: Array<{ id: string; reason: string }>;
+}
+
+const FIRESTORE_BATCH_LIMIT = 400;
+
+export async function clearAllCovers(params: {
+  targetIds?: string[];
+  onProgress?: (done: number, total: number) => void;
+}): Promise<ClearAllCoversResult> {
+  const preview = params.targetIds
+    ? null
+    : await previewClearAllCovers();
+
+  const ids = params.targetIds ?? preview!.targetIds;
+  const totalDocs = preview?.totalDocs ?? ids.length;
+  const alreadyNullCount = preview?.alreadyNullCount ?? 0;
+
+  const clearedIds: string[] = [];
+  const failed: Array<{ id: string; reason: string }> = [];
+
+  for (let i = 0; i < ids.length; i += FIRESTORE_BATCH_LIMIT) {
+    const chunk = ids.slice(i, i + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.update(doc(db, 'titles', id), { cover_url: null });
+    }
+
+    try {
+      await batch.commit();
+      clearedIds.push(...chunk);
+      params.onProgress?.(Math.min(ids.length, i + chunk.length), ids.length);
+    } catch {
+      // Fallback per doc so partial failures are isolated and counted accurately
+      for (let j = 0; j < chunk.length; j++) {
+        const id = chunk[j];
+        try {
+          await updateDoc(doc(db, 'titles', id), { cover_url: null });
+          clearedIds.push(id);
+        } catch (err) {
+          failed.push({
+            id,
+            reason: err instanceof Error ? err.message : 'Failed to set cover_url to null',
+          });
+        }
+        params.onProgress?.(i + j + 1, ids.length);
+      }
+    }
+  }
+
+  return {
+    totalDocs,
+    updatedCount: clearedIds.length,
+    alreadyNullCount,
+    clearedIds,
+    failed,
+  };
+}

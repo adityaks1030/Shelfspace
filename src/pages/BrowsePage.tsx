@@ -22,6 +22,7 @@ import { DiscoveryShelf, type ShelfEntry } from '../components/DiscoveryShelf';
 import { SectionHeader } from '../components/SectionHeader';
 import {
   getTitlesByIdsBatch,
+  getTitlesWithCoverCount,
   getTotalTitlesCount,
   listAllRemainingTitles,
   listRatingsByUser,
@@ -56,6 +57,7 @@ import {
 const PAGE_SIZE = 24;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 type SortOption = 'newest' | 'popular' | 'az';
+type CoverFilter = 'all' | 'has_cover' | 'missing_cover';
 
 function dedupeById(items: TitleRecord[]): TitleRecord[] {
   const seen = new Set<string>();
@@ -71,6 +73,15 @@ function dedupeById(items: TitleRecord[]): TitleRecord[] {
 function parseSort(raw: string | null): SortOption {
   if (raw === 'popular' || raw === 'az' || raw === 'newest') return raw;
   return 'newest';
+}
+
+function parseCoverFilter(raw: string | null): CoverFilter {
+  if (raw === 'has_cover' || raw === 'missing_cover' || raw === 'all') return raw;
+  return 'all';
+}
+
+function hasCoverUrl(item: TitleRecord): boolean {
+  return typeof item.cover_url === 'string' && item.cover_url.trim().length > 0;
 }
 
 function hasWorldRating(item: TitleRecord): item is TitleRecord & { world_rating: number } {
@@ -115,6 +126,9 @@ export function BrowsePage() {
       .map((g) => g.trim())
       .filter(Boolean);
   });
+  const [coverFilter, setCoverFilter] = useState<CoverFilter>(() =>
+    parseCoverFilter(searchParams.get('cover')),
+  );
   const [sortBy, setSortBy] = useState<SortOption>(() => parseSort(searchParams.get('sort')));
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -127,6 +141,7 @@ export function BrowsePage() {
   const [communityRatings, setCommunityRatings] = useState<RatingRecord[]>([]);
   const [popularTab, setPopularTab] = useState<'all' | 'manga' | 'manhwa' | 'novel'>('all');
   const [totalCount, setTotalCount] = useState<number | null>(null);
+  const [serverHasCoverCount, setServerHasCoverCount] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [allLoaded, setAllLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -142,7 +157,10 @@ export function BrowsePage() {
   const [dedupeModalOpen, setDedupeModalOpen] = useState(false);
 
   const activeFilterCount =
-    (selectedType ? 1 : 0) + (selectedStatus ? 1 : 0) + selectedGenres.length;
+    (selectedType ? 1 : 0) +
+    (selectedStatus ? 1 : 0) +
+    (coverFilter !== 'all' ? 1 : 0) +
+    selectedGenres.length;
   const hasFilters = Boolean(debouncedQuery || activeFilterCount > 0);
   const needsFullCollection = hasFilters || sortBy !== 'newest';
 
@@ -153,9 +171,18 @@ export function BrowsePage() {
     if (selectedType) next.set('type', selectedType);
     if (selectedStatus) next.set('status', selectedStatus);
     if (selectedGenres.length > 0) next.set('genres', selectedGenres.join(','));
+    if (coverFilter !== 'all') next.set('cover', coverFilter);
     if (sortBy !== 'newest') next.set('sort', sortBy);
     setSearchParams(next, { replace: true });
-  }, [debouncedQuery, selectedType, selectedStatus, selectedGenres, sortBy, setSearchParams]);
+  }, [
+    debouncedQuery,
+    selectedType,
+    selectedStatus,
+    selectedGenres,
+    coverFilter,
+    sortBy,
+    setSearchParams,
+  ]);
 
   // Debounce search input by 300ms
   useEffect(() => {
@@ -191,14 +218,17 @@ export function BrowsePage() {
     setAllLoaded(false);
     setVisibleLimit(PAGE_SIZE);
     try {
-      const [count, firstPage, statsRows, recentRatingRows, topWorldRated] = await Promise.all([
-        getTotalTitlesCount(),
-        listTitlesPage(PAGE_SIZE, null),
-        listTitleStats().catch(() => [] as TitleStatsRecord[]),
-        listRecentRatings(7).catch(() => [] as RatingRecord[]),
-        listTopWorldRatedTitles(250).catch(() => [] as TitleRecord[]),
-      ]);
+      const [count, withCoverCount, firstPage, statsRows, recentRatingRows, topWorldRated] =
+        await Promise.all([
+          getTotalTitlesCount(),
+          getTitlesWithCoverCount(),
+          listTitlesPage(PAGE_SIZE, null),
+          listTitleStats().catch(() => [] as TitleStatsRecord[]),
+          listRecentRatings(7).catch(() => [] as RatingRecord[]),
+          listTopWorldRatedTitles(250).catch(() => [] as TitleRecord[]),
+        ]);
       setTotalCount(count);
+      setServerHasCoverCount(withCoverCount >= 0 ? Math.min(count, withCoverCount) : null);
       setTitles(firstPage.items);
       setTitleStats(statsRows);
       setRecentRatings(recentRatingRows);
@@ -299,7 +329,7 @@ export function BrowsePage() {
 
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
-  }, [debouncedQuery, selectedType, selectedStatus, selectedGenres, sortBy]);
+  }, [debouncedQuery, selectedType, selectedStatus, selectedGenres, coverFilter, sortBy]);
 
   // Pool of titles available for discovery shelves (loaded page + top world-rated + stat-referenced docs)
   const shelfPool = useMemo(
@@ -572,10 +602,10 @@ export function BrowsePage() {
   };
 
   // Multi-select genre filter = OR across selected genres, AND with type/status/search
-  const filteredAndSortedTitles = useMemo(() => {
+  const nonCoverFilteredTitles = useMemo(() => {
     const selectedGenreSet = selectedGenres.map((g) => g.toLowerCase());
 
-    const filtered = titles.filter((item) => {
+    return titles.filter((item) => {
       if (selectedType && item.type !== selectedType) return false;
       if (selectedStatus && item.status !== selectedStatus) return false;
       if (selectedGenreSet.length > 0) {
@@ -592,6 +622,30 @@ export function BrowsePage() {
       }
       return true;
     });
+  }, [titles, selectedType, selectedStatus, selectedGenres, debouncedQuery]);
+
+  // Cover chip counts respect all active non-cover filters (type, status, genre, search)
+  const coverCounts = useMemo(() => {
+    let hasCover = 0;
+    let missingCover = 0;
+    for (const item of nonCoverFilteredTitles) {
+      if (hasCoverUrl(item)) hasCover += 1;
+      else missingCover += 1;
+    }
+    return {
+      all: nonCoverFilteredTitles.length,
+      hasCover,
+      missingCover,
+    };
+  }, [nonCoverFilteredTitles]);
+
+  const filteredAndSortedTitles = useMemo(() => {
+    const filtered =
+      coverFilter === 'has_cover'
+        ? nonCoverFilteredTitles.filter(hasCoverUrl)
+        : coverFilter === 'missing_cover'
+          ? nonCoverFilteredTitles.filter((item) => !hasCoverUrl(item))
+          : nonCoverFilteredTitles;
 
     if (sortBy === 'az') {
       return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
@@ -604,7 +658,7 @@ export function BrowsePage() {
       if (diff !== 0) return diff;
       return a.title.localeCompare(b.title);
     });
-  }, [titles, selectedType, selectedStatus, selectedGenres, debouncedQuery, sortBy, comparePopular]);
+  }, [nonCoverFilteredTitles, coverFilter, sortBy, comparePopular]);
 
   const displayedTitles = useMemo(
     () => filteredAndSortedTitles.slice(0, visibleLimit),
@@ -636,6 +690,7 @@ export function BrowsePage() {
     setSelectedType(null);
     setSelectedStatus(null);
     setSelectedGenres([]);
+    setCoverFilter('all');
     setSortBy('newest');
   };
 
@@ -779,7 +834,7 @@ export function BrowsePage() {
 
           {/* Filter Chips Row */}
           <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} md:block space-y-2.5`}>
-            <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 lg:gap-5">
+            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5 lg:gap-5">
               {/* Mobile sort */}
               <div className="flex md:hidden items-center justify-between gap-2">
                 <span className="text-xs text-[#9CA3AF]">Sort</span>
@@ -839,6 +894,58 @@ export function BrowsePage() {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[11px] font-medium text-[#6B7280] mr-1 shrink-0">
+                  Cover
+                </span>
+                {(() => {
+                  const hasServerCounts =
+                    !allLoaded &&
+                    totalCount !== null &&
+                    serverHasCoverCount !== null &&
+                    !hasFilters;
+                  const chipAll = allLoaded
+                    ? coverCounts.all
+                    : hasServerCounts
+                      ? totalCount
+                      : null;
+                  const chipHas = allLoaded
+                    ? coverCounts.hasCover
+                    : hasServerCounts
+                      ? serverHasCoverCount
+                      : null;
+                  const chipMissing = allLoaded
+                    ? coverCounts.missingCover
+                    : hasServerCounts
+                      ? Math.max(0, totalCount - serverHasCoverCount)
+                      : null;
+                  return (
+                    [
+                      { key: 'all', label: 'All', count: chipAll },
+                      { key: 'has_cover', label: 'Has cover', count: chipHas },
+                      { key: 'missing_cover', label: 'Missing cover', count: chipMissing },
+                    ] as const
+                  ).map(({ key, label, count }) => {
+                    const active = coverFilter === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setCoverFilter(key)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                          active
+                            ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                            : 'bg-[#0A0A0F]/70 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#7C3AED]/45'
+                        }`}
+                      >
+                        {count !== null ? `${label} (${count.toLocaleString()})` : label}
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             </div>
 

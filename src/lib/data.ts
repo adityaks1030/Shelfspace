@@ -331,6 +331,18 @@ export async function getTotalTitlesCount(): Promise<number> {
   }
 }
 
+export async function getTitlesWithCoverCount(): Promise<number> {
+  const path = 'titles';
+  try {
+    const snap = await getCountFromServer(
+      query(collection(db, path), where('cover_url', '>', '')),
+    );
+    return snap.data().count;
+  } catch {
+    return -1;
+  }
+}
+
 export async function listTitlesPage(
   pageSize = 24,
   cursor: QueryDocumentSnapshot<DocumentData> | null = null,

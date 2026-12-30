@@ -31,6 +31,7 @@ import { CalendarEventBulkImportModal } from '../components/CalendarEventBulkImp
 import { CoverBackfillModal } from '../components/CoverBackfillModal';
 import { CoverUrlCsvModal } from '../components/CoverUrlCsvModal';
 import { ClearNovelCoversModal } from '../components/ClearNovelCoversModal';
+import { ClearAllCoversModal } from '../components/ClearAllCoversModal';
 import { CoverImage } from '../components/CoverImage';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -91,6 +92,7 @@ export function ModerationPage() {
   const [coverBackfillOpen, setCoverBackfillOpen] = useState(false);
   const [coverCsvOpen, setCoverCsvOpen] = useState(false);
   const [clearNovelCoversOpen, setClearNovelCoversOpen] = useState(false);
+  const [clearAllCoversOpen, setClearAllCoversOpen] = useState(false);
 
   useEffect(() => {
     if (isAdmin && searchParams.get('importAdaptations') === '1') {
@@ -607,6 +609,14 @@ export function ModerationPage() {
             <Trash2 className="w-3.5 h-3.5" />
             Clear Bad Novel Covers
           </button>
+          <button
+            type="button"
+            onClick={() => setClearAllCoversOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-100 border border-rose-400/45 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear All Covers (Reset to null)
+          </button>
         </div>
       </div>
 
@@ -730,18 +740,25 @@ export function ModerationPage() {
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
                 <ImagePlus className="w-4 h-4 text-[#A78BFA]" />
-                Backfill Missing Covers (MangaDex, Open Library &amp; CSV)
+                Safe Cover Backfill (MyAnimeList / Jikan, Open Library &amp; CSV)
               </h2>
               <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
-                Auto-fetch missing covers via{' '}
-                <span className="font-mono text-[#D1D5DB]">/api/cover-search</span> (MangaDex for
-                manga/manhwa/manhua/comic; Open Library &amp; Google Books for novels) in batches of
-                5 with a 2s delay and retry backoff (never overwrites non-empty covers), or import
-                custom URLs with a <span className="font-mono text-[#D1D5DB]">title,cover_url</span>{' '}
-                CSV.
+                Uses the free <strong className="text-[#E5E7EB]">Jikan API (MyAnimeList)</strong>{' '}
+                for empty <span className="font-mono text-[#D1D5DB]">manga/manhwa/manhua/comic</span>{' '}
+                covers (strict <span className="font-mono text-[#D1D5DB]">cdn.myanimelist.net</span>{' '}
+                URLs) and strict Open Library / Google Books matching for novels, in batches of 5
+                with a 2s delay and 429 retries. Never overwrites existing covers.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setClearAllCoversOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-rose-100 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear All Covers (Reset to null)
+              </button>
               <button
                 type="button"
                 onClick={() => setClearNovelCoversOpen(true)}
@@ -1588,9 +1605,19 @@ export function ModerationPage() {
         onClose={() => setCoverBackfillOpen(false)}
         onUpdated={(updates) => {
           setWorldTitles((prev) =>
-            prev.map((t) => (updates[t.id] ? { ...t, cover_url: updates[t.id] } : t)),
+            prev.map((t) =>
+              Object.prototype.hasOwnProperty.call(updates, t.id)
+                ? { ...t, cover_url: updates[t.id] }
+                : t,
+            ),
           );
-          setCoverDrafts((prev) => ({ ...prev, ...updates }));
+          setCoverDrafts((prev) => {
+            const next = { ...prev };
+            for (const [id, url] of Object.entries(updates)) {
+              next[id] = url ?? '';
+            }
+            return next;
+          });
         }}
       />
       <CoverUrlCsvModal
@@ -1606,6 +1633,21 @@ export function ModerationPage() {
       <ClearNovelCoversModal
         open={clearNovelCoversOpen}
         onClose={() => setClearNovelCoversOpen(false)}
+        onCleared={(clearedIds) => {
+          const idSet = new Set(clearedIds);
+          setWorldTitles((prev) =>
+            prev.map((t) => (idSet.has(t.id) ? { ...t, cover_url: null } : t)),
+          );
+          setCoverDrafts((prev) => {
+            const next = { ...prev };
+            for (const cid of clearedIds) next[cid] = '';
+            return next;
+          });
+        }}
+      />
+      <ClearAllCoversModal
+        open={clearAllCoversOpen}
+        onClose={() => setClearAllCoversOpen(false)}
         onCleared={(clearedIds) => {
           const idSet = new Set(clearedIds);
           setWorldTitles((prev) =>
