@@ -45,6 +45,7 @@ export const LIMITS = {
   WORLD_SOURCE_MAX: 40,
   EXTERNAL_LABEL_MAX: 100,
   FAVORITES_MAX: 5,
+  CHARACTER_DESC_MAX: 600,
 } as const;
 
 export const HTTP_URL_REGEX = /^https?:\/\/.+/;
@@ -58,6 +59,7 @@ export interface WhereToReadLink {
 export interface CharacterEntry {
   name: string;
   role: string | null;
+  description?: string | null;
   image_url: string | null;
 }
 
@@ -391,6 +393,16 @@ export interface NewTitleInput {
 }
 
 export const ADMIN_EMAIL = 'lesgo101010@gmail.com';
+
+export function isOwnerAccount(
+  user: { email?: string | null; emailVerified?: boolean } | null | undefined,
+): boolean {
+  return Boolean(
+    user?.emailVerified &&
+      typeof user.email === 'string' &&
+      user.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase(),
+  );
+}
 
 export function normalizeTitleType(raw: string | null | undefined): TitleType | null {
   if (!raw) return null;

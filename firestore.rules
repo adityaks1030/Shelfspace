@@ -437,6 +437,8 @@ service cloud.firestore {
         && data.updated_at is timestamp;
     }
 
+    // Owner/mod check verified via Firebase Auth's signed token.
+    // To also pin to a specific Firebase Auth UID, add `&& request.auth.uid == '<OWNER_UID>'`.
     function isCatalogAdmin() {
       return isEmailVerified()
         && ('email' in request.auth.token)
@@ -444,16 +446,21 @@ service cloud.firestore {
     }
 
     function isValidReadspaceRatingFields(data) {
-      return (!('readspace_rating_avg' in data) || data.readspace_rating_avg == null || (data.readspace_rating_avg is number && data.readspace_rating_avg >= 0 && data.readspace_rating_avg <= 10))
-        && (!('readspace_rating_count' in data) || data.readspace_rating_count == null || (data.readspace_rating_count is int && data.readspace_rating_count >= 0 && data.readspace_rating_count <= 1000000));
+      return ('readspace_rating_avg' in data)
+        && ('readspace_rating_count' in data)
+        && data.readspace_rating_avg is number
+        && data.readspace_rating_avg >= 0
+        && data.readspace_rating_avg <= 10
+        && data.readspace_rating_count is int
+        && data.readspace_rating_count >= 0
+        && data.readspace_rating_count <= 1000000;
     }
 
     // --- Collection: /titles ---
     match /titles/{titleId} {
       allow get: if isValidId(titleId);
       allow list: if true;
-      allow create: if isSignedIn()
-        && isEmailVerified()
+      allow create: if isCatalogAdmin()
         && isValidId(titleId)
         && isValidTitle(incoming())
         && incoming().created_by == request.auth.uid
@@ -501,30 +508,21 @@ service cloud.firestore {
             && isOptionalString(incoming(), 'delayNote', 500)
           )
           || (
-            isEmailVerified()
+            isCatalogAdmin()
             && isValidTitle(incoming())
             && incoming().created_by == existing().created_by
             && incoming().created_at == existing().created_at
-            && (
-              (isCatalogAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                'title', 'title_lower', 'author', 'author_lower', 'type',
-                'status', 'description', 'cover_url', 'genres', 'tags', 'where_to_read',
-                'related_title_ids', 'characters', 'world_rating', 'world_rating_source',
-                'readspace_rating_avg', 'readspace_rating_count',
-                'adaptationStatus', 'adaptationType', 'adaptationNote',
-                'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote'
-              ]))
-              || (existing().created_by == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
-                'genres', 'tags', 'related_title_ids', 'characters',
-                'readspace_rating_avg', 'readspace_rating_count'
-              ]))
-            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'title_lower', 'author', 'author_lower', 'type',
+              'status', 'description', 'cover_url', 'genres', 'tags', 'where_to_read',
+              'related_title_ids', 'characters', 'world_rating', 'world_rating_source',
+              'readspace_rating_avg', 'readspace_rating_count',
+              'adaptationStatus', 'adaptationType', 'adaptationNote',
+              'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote'
+            ])
           )
         );
-      allow delete: if isSignedIn()
-        && isEmailVerified()
-        && isValidId(titleId)
-        && (existing().created_by == request.auth.uid || isCatalogAdmin());
+      allow delete: if isCatalogAdmin() && isValidId(titleId);
     }
 
     // --- Collection: /title_suggestions ---
@@ -534,15 +532,11 @@ service cloud.firestore {
         && (isCatalogAdmin() || (resource != null && resource.data.submitted_by == request.auth.uid));
       allow list: if isSignedIn()
         && (isCatalogAdmin() || resource.data.submitted_by == request.auth.uid);
-      allow create: if isSignedIn()
-        && isEmailVerified()
+      allow create: if isCatalogAdmin()
         && isValidId(suggestionId)
         && isValidSuggestion(incoming())
         && incoming().submitted_by == request.auth.uid
-        && incoming().status == 'pending'
         && incoming().created_at == request.time
-        && (!('reviewed_by' in incoming()) || incoming().reviewed_by == null)
-        && (!('reviewed_at' in incoming()) || incoming().reviewed_at == null)
         && exists(/databases/$(database)/documents/titles/$(incoming().title_id));
       allow update: if isCatalogAdmin()
         && isValidId(suggestionId)
@@ -948,11 +942,10 @@ service cloud.firestore {
       allow list: if resource.data.approved == true
         || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
         || isCatalogAdmin();
-      allow create: if isSignedIn()
+      allow create: if isCatalogAdmin()
         && isValidId(adaptationId)
         && isValidAdaptation(incoming())
         && incoming().submittedBy == request.auth.uid
-        && (incoming().approved == false || isCatalogAdmin())
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/titles/$(incoming().sourceTitleId));
       allow update: if isCatalogAdmin()
@@ -961,12 +954,7 @@ service cloud.firestore {
         && incoming().submittedBy == existing().submittedBy
         && incoming().sourceTitleId == existing().sourceTitleId
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isSignedIn()
-        && isValidId(adaptationId)
-        && (
-          isCatalogAdmin()
-          || (existing().submittedBy == request.auth.uid && existing().approved == false)
-        );
+      allow delete: if isCatalogAdmin() && isValidId(adaptationId);
     }
 
     // --- Collection: /calendar_events ---
@@ -980,11 +968,10 @@ service cloud.firestore {
       allow list: if resource.data.approved == true
         || (isSignedIn() && resource.data.submittedBy == request.auth.uid)
         || isCatalogAdmin();
-      allow create: if isSignedIn()
+      allow create: if isCatalogAdmin()
         && isValidId(eventId)
         && isValidCalendarEvent(incoming())
         && incoming().submittedBy == request.auth.uid
-        && (incoming().approved == false || isCatalogAdmin())
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/titles/$(incoming().titleId));
       allow update: if isCatalogAdmin()
@@ -993,12 +980,7 @@ service cloud.firestore {
         && incoming().submittedBy == existing().submittedBy
         && incoming().titleId == existing().titleId
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isSignedIn()
-        && isValidId(eventId)
-        && (
-          isCatalogAdmin()
-          || (existing().submittedBy == request.auth.uid && existing().approved == false)
-        );
+      allow delete: if isCatalogAdmin() && isValidId(eventId);
     }
 
     // --- Collection: /diary_entries ---

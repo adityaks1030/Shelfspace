@@ -44,6 +44,7 @@ import {
   getTitlesByIds,
   logActivity,
   removeLibraryEntry,
+  setTitleOngoingAndClearHiatus,
   updateLibraryEntry,
   updateProfile,
   type FormatRelatedShelves,
@@ -59,7 +60,7 @@ import { checkAndAwardBadges, recomputeUserChallengesProgress } from '../lib/soc
 import { updateTitleCoverUrl } from '../lib/coverBackfill';
 import { extractFriendlyError } from '../lib/firebase';
 import {
-  ADMIN_EMAIL,
+  isOwnerAccount,
   formatAdaptationStatus,
   formatAdaptationType,
   LIMITS,
@@ -97,18 +98,15 @@ export function TitleDetailPage() {
   const [editCoverOpen, setEditCoverOpen] = useState(false);
   const [coverUrlDraft, setCoverUrlDraft] = useState('');
   const [coverSaving, setCoverSaving] = useState(false);
+  const [hiatusClearing, setHiatusClearing] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
   const [adaptations, setAdaptations] = useState<AdaptationRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [chapterDraft, setChapterDraft] = useState('0');
   const [totalDraft, setTotalDraft] = useState('');
 
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
-  const canEditMetadata = Boolean(
-    user?.emailVerified &&
-      title &&
-      (user.email === ADMIN_EMAIL || title.created_by === user.uid),
-  );
+  const isAdmin = isOwnerAccount(user);
+  const canEditMetadata = isAdmin;
 
   useEffect(() => {
     setBackdropFailed(false);
@@ -417,8 +415,8 @@ export function TitleDetailPage() {
               Back to Discover
             </Link>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {isAdmin && (
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -430,16 +428,16 @@ export function TitleDetailPage() {
                   <ImagePlus className="w-3.5 h-3.5 text-[#A78BFA]" />
                   Edit Cover URL
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSuggestModalOpen(true)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <PencilLine className="w-3.5 h-3.5 text-[#A78BFA]" />
-                Edit / Suggest Update
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setSuggestModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <PencilLine className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  Edit / Suggest Update
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] lg:grid-cols-[310px_1fr] gap-8 lg:gap-12 items-start">
@@ -547,14 +545,16 @@ export function TitleDetailPage() {
                     Uncategorized
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setGenreFixOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] bg-[#0A0A0F]/65 hover:bg-[#1B1B2E] border border-[#7C3AED]/25 hover:border-[#8B5CF6]/60 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Tags className="w-3 h-3" />
-                  Suggest genre fix
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setGenreFixOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] bg-[#0A0A0F]/65 hover:bg-[#1B1B2E] border border-[#7C3AED]/25 hover:border-[#8B5CF6]/60 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Tags className="w-3 h-3" />
+                    Suggest genre fix
+                  </button>
+                )}
               </div>
 
               {title.tags.length > 0 && (
@@ -579,22 +579,68 @@ export function TitleDetailPage() {
               />
 
               {/* Hiatus / Discontinued Banner */}
-              {(title.status === 'Hiatus' || title.status === 'Discontinued') && (
+              {(title.status === 'Hiatus' ||
+                title.status === 'Discontinued' ||
+                Boolean(
+                  title.hiatusReason ||
+                    title.hiatusStartDate ||
+                    title.expectedReturnDate ||
+                    title.delayNote,
+                )) && (
                 <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-2 text-sm font-semibold text-amber-200">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       {title.status === 'Discontinued'
                         ? 'Publication Discontinued'
-                        : 'Currently on Hiatus'}
+                        : title.status === 'Hiatus'
+                          ? 'Currently on Hiatus'
+                          : 'Hiatus / Delay Notes'}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setHiatusModalOpen(true)}
-                      className="text-xs font-medium text-amber-100/90 hover:text-white underline underline-offset-2 cursor-pointer"
-                    >
-                      Report hiatus / delay
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={hiatusClearing}
+                          onClick={async () => {
+                            if (!title) return;
+                            setHiatusClearing(true);
+                            try {
+                              await setTitleOngoingAndClearHiatus(title.id);
+                              setTitle({
+                                ...title,
+                                status: 'Ongoing',
+                                hiatusReason: null,
+                                hiatusStartDate: null,
+                                expectedReturnDate: null,
+                                delayNote: null,
+                              });
+                              showToast(`Set "${title.title}" to Ongoing and cleared hiatus fields.`);
+                            } catch (err) {
+                              showToast(
+                                extractFriendlyError(err, 'Could not update status.'),
+                                'error',
+                              );
+                            } finally {
+                              setHiatusClearing(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/35 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {hiatusClearing && <Loader2 className="w-3 h-3 animate-spin" />}
+                          Set Ongoing &amp; Clear Hiatus
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setHiatusModalOpen(true)}
+                          className="text-xs font-medium text-amber-100/90 hover:text-white underline underline-offset-2 cursor-pointer"
+                        >
+                          Report hiatus / delay
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {(title.hiatusReason ||
                     title.hiatusStartDate ||
@@ -862,7 +908,7 @@ export function TitleDetailPage() {
 
               <WhereToReadSection title={title} />
 
-              {title.status !== 'Hiatus' && title.status !== 'Discontinued' && (
+              {isAdmin && title.status !== 'Hiatus' && title.status !== 'Discontinued' && (
                 <div>
                   <button
                     type="button"
@@ -944,23 +990,27 @@ export function TitleDetailPage() {
         ))}
       </div>
 
-      <SuggestUpdateModal
-        open={suggestModalOpen}
-        onClose={() => setSuggestModalOpen(false)}
-        title={title}
-      />
+      {isAdmin && (
+        <>
+          <SuggestUpdateModal
+            open={suggestModalOpen}
+            onClose={() => setSuggestModalOpen(false)}
+            title={title}
+          />
 
-      <SuggestGenreFixModal
-        open={genreFixOpen}
-        onClose={() => setGenreFixOpen(false)}
-        title={title}
-      />
+          <SuggestGenreFixModal
+            open={genreFixOpen}
+            onClose={() => setGenreFixOpen(false)}
+            title={title}
+          />
 
-      <SuggestHiatusModal
-        open={hiatusModalOpen}
-        onClose={() => setHiatusModalOpen(false)}
-        title={title}
-      />
+          <SuggestHiatusModal
+            open={hiatusModalOpen}
+            onClose={() => setHiatusModalOpen(false)}
+            title={title}
+          />
+        </>
+      )}
 
       {isAdmin && (
         <Modal

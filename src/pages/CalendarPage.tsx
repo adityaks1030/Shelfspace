@@ -19,6 +19,7 @@ import { extractFriendlyError } from '../lib/firebase';
 import {
   CALENDAR_EVENT_TYPES,
   formatCalendarEventType,
+  isOwnerAccount,
   type CalendarEventRecord,
   type CalendarEventType,
   type TitleRecord,
@@ -95,6 +96,7 @@ export function CalendarPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const isAdmin = isOwnerAccount(user);
 
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => toIsoDateKey(today), [today]);
@@ -312,14 +314,16 @@ export function CalendarPage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={openSubmitModal}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Submit event
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openSubmitModal}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Submit event
+            </button>
+          )}
         </div>
       </div>
 

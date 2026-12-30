@@ -1,5 +1,5 @@
 import { collection, doc, getDocs, updateDoc, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { sanitizeHttpUrl, type TitleRecord } from '../types/readspace';
 
 const COVER_SEARCH_ENDPOINT = '/api/cover-search';
@@ -146,6 +146,18 @@ export async function fetchCoverForTitle(
     return { status: 'not_found', reason: 'Empty title name' };
   }
 
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    return { status: 'error', reason: 'Sign in as the owner account to search covers.' };
+  }
+
+  let idToken: string;
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    return { status: 'error', reason: 'Could not verify owner session token.' };
+  }
+
   const titleType = title.type ?? 'manga';
   const maxRetries = RETRY_BACKOFFS_MS.length;
   let lastError = 'Unknown error querying /api/cover-search';
@@ -162,6 +174,7 @@ export async function fetchCoverForTitle(
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({ search, type: titleType }),
       },

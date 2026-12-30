@@ -25,6 +25,7 @@ import { useToast } from '../context/ToastContext';
 import {
   CANONICAL_GENRES,
   getInitials,
+  isOwnerAccount,
   LIMITS,
   normalizeGenreList,
   PUBLICATION_STATUSES,
@@ -286,6 +287,7 @@ interface WhereToReadProps {
 export function WhereToReadSection({ title }: WhereToReadProps) {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const isAdmin = isOwnerAccount(user);
 
   const [formOpen, setFormOpen] = useState(false);
   const [label, setLabel] = useState('');
@@ -339,14 +341,16 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
     <section className="rounded-2xl glass-surface p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-[#F5F5F7]">Where to Read</h2>
-        <button
-          type="button"
-          onClick={() => setFormOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] transition-colors cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          {formOpen ? 'Close form' : 'Suggest a link'}
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setFormOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {formOpen ? 'Close form' : 'Suggest a link'}
+          </button>
+        )}
       </div>
 
       {title.where_to_read.length > 0 ? (
@@ -417,7 +421,7 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
       ) : (
         <div className="rounded-xl bg-[#0A0A0F]/65 border border-[#26263A]/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-[#9CA3AF]">No official links yet.</p>
-          {!formOpen && (
+          {isAdmin && !formOpen && (
             <button
               type="button"
               onClick={() => setFormOpen(true)}
@@ -429,7 +433,7 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
         </div>
       )}
 
-      {formOpen && (
+      {isAdmin && formOpen && (
         <form
           onSubmit={handleSubmit}
           className="rounded-xl bg-[#0A0A0F]/80 border border-[#26263A] p-4 space-y-3"
@@ -715,6 +719,7 @@ export function CharacterGallerySection({
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState('Main');
+  const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -738,6 +743,7 @@ export function CharacterGallerySection({
       {
         name: cleanName.slice(0, 80),
         role: role.trim().slice(0, 40) || null,
+        description: description.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
         image_url: sanitizeHttpUrl(imageUrl),
       },
     ].slice(0, LIMITS.CHARACTERS_MAX);
@@ -748,6 +754,7 @@ export function CharacterGallerySection({
       onUpdated(next);
       setName('');
       setRole('Main');
+      setDescription('');
       setImageUrl('');
       setModalOpen(false);
       showToast(`Added character "${cleanName}".`);
@@ -823,12 +830,13 @@ export function CharacterGallerySection({
         }
         action={
           <div className="flex items-center gap-2">
-            {canEdit && title.characters.length < LIMITS.CHARACTERS_MAX ? (
+            {canEdit && title.characters.length < LIMITS.CHARACTERS_MAX && (
               <button
                 type="button"
                 onClick={() => {
                   setName('');
                   setRole('Main');
+                  setDescription('');
                   setImageUrl('');
                   setModalOpen(true);
                 }}
@@ -836,15 +844,6 @@ export function CharacterGallerySection({
               >
                 <UserPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
                 Add Character
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={openSuggestModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Suggest character
               </button>
             )}
             {title.characters.length > 4 && (
@@ -874,14 +873,16 @@ export function CharacterGallerySection({
       {title.characters.length === 0 ? (
         <div className="rounded-2xl glass-surface px-5 py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-sm text-[#9CA3AF]">No characters added yet.</p>
-          <button
-            type="button"
-            onClick={canEdit ? () => setModalOpen(true) : openSuggestModal}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer w-fit"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            {canEdit ? 'Add Character' : 'Suggest character'}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer w-fit"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Add Character
+            </button>
+          )}
         </div>
       ) : (
         <div
@@ -895,7 +896,7 @@ export function CharacterGallerySection({
             return (
               <div
                 key={key}
-                className="w-[132px] sm:w-[144px] shrink-0 snap-start rounded-2xl glass-surface p-3 text-center hover:border-[#8B5CF6]/45 transition-colors"
+                className="w-[148px] sm:w-[164px] shrink-0 snap-start rounded-2xl glass-surface p-3 text-center hover:border-[#8B5CF6]/45 transition-colors flex flex-col"
               >
                 <div
                   className={`aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br ${charTheme.gradient} flex items-center justify-center mb-2.5 border border-white/[0.06]`}
@@ -918,7 +919,15 @@ export function CharacterGallerySection({
                 </div>
                 <p className="text-xs font-medium text-[#F5F5F7] truncate">{char.name}</p>
                 {char.role && (
-                  <p className="text-[11px] text-[#9CA3AF] truncate mt-0.5">{char.role}</p>
+                  <p className="text-[11px] text-[#A78BFA]/90 truncate mt-0.5">{char.role}</p>
+                )}
+                {char.description && (
+                  <p
+                    title={char.description}
+                    className="text-[11px] text-[#9CA3AF] leading-snug line-clamp-3 mt-1.5 text-left"
+                  >
+                    {char.description}
+                  </p>
                 )}
               </div>
             );
@@ -944,6 +953,14 @@ export function CharacterGallerySection({
             onChange={(e) => setRole(e.target.value)}
             placeholder="Role (e.g. Main, Supporting)"
             className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+          />
+          <textarea
+            rows={3}
+            maxLength={LIMITS.CHARACTER_DESC_MAX}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Short character description (optional)"
+            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none resize-y"
           />
           <input
             type="url"

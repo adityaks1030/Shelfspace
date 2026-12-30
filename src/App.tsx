@@ -122,7 +122,7 @@ export default function App() {
             <BrowserRouter>
               <div className="min-h-screen bg-[#0A0A0F] text-[#F5F5F7] flex flex-col">
                 <Navbar />
-                <main className="flex-1 pb-16 md:pb-0">
+                <main className="flex-1">
                   <AnimatedRoutes />
                 </main>
               </div>

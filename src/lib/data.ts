@@ -90,6 +90,10 @@ function mapCharacters(raw: unknown): CharacterEntry[] {
     out.push({
       name: name.slice(0, 80),
       role: typeof rec.role === 'string' && rec.role.trim() ? rec.role.trim().slice(0, 40) : null,
+      description:
+        typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim().slice(0, LIMITS.CHARACTER_DESC_MAX)
+          : null,
       image_url: typeof rec.image_url === 'string' ? sanitizeHttpUrl(rec.image_url) : null,
     });
     if (out.length >= LIMITS.CHARACTERS_MAX) break;
@@ -341,6 +345,28 @@ export async function getTitlesWithCoverCount(): Promise<number> {
   } catch {
     return -1;
   }
+}
+
+export async function getTitleTypeCounts(): Promise<Partial<Record<TitleType, number>>> {
+  const path = 'titles';
+  const types: TitleType[] = ['manga', 'manhwa', 'manhua', 'novel', 'comic'];
+  const entries = await Promise.all(
+    types.map(async (type) => {
+      try {
+        const snap = await getCountFromServer(
+          query(collection(db, path), where('type', '==', type)),
+        );
+        return [type, snap.data().count] as const;
+      } catch {
+        return [type, undefined] as const;
+      }
+    }),
+  );
+  const out: Partial<Record<TitleType, number>> = {};
+  for (const [type, count] of entries) {
+    if (typeof count === 'number') out[type] = count;
+  }
+  return out;
 }
 
 export async function listTitlesPage(
@@ -960,6 +986,7 @@ export async function updateTitleMetadata(
     payload.characters = updates.characters.slice(0, LIMITS.CHARACTERS_MAX).map((c) => ({
       name: c.name.trim().slice(0, 80),
       role: c.role?.trim().slice(0, 40) || null,
+      description: c.description?.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
       image_url: sanitizeHttpUrl(c.image_url),
     }));
   }
@@ -1269,6 +1296,7 @@ export async function approveSuggestion(
         {
           name: suggestion.character_name.trim().slice(0, 80),
           role: suggestion.character_role?.trim().slice(0, 40) || null,
+          description: suggestion.notes?.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
           image_url: sanitizeHttpUrl(suggestion.url),
         },
       ].slice(0, LIMITS.CHARACTERS_MAX);
@@ -1657,6 +1685,21 @@ export async function getTitlesByIdsBatch(ids: string[]): Promise<TitleRecord[]>
   if (uniqueIds.length === 0) return [];
   const results = await Promise.all(uniqueIds.map((id) => getTitleById(id)));
   return results.filter((t): t is TitleRecord => t !== null);
+}
+
+export async function setTitleOngoingAndClearHiatus(titleId: string): Promise<void> {
+  const path = `titles/${titleId}`;
+  try {
+    await updateDoc(doc(db, 'titles', titleId), {
+      status: 'Ongoing',
+      hiatusReason: null,
+      hiatusStartDate: null,
+      expectedReturnDate: null,
+      delayNote: null,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function updateTitleWorldRating(

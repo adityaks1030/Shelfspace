@@ -32,7 +32,7 @@ import { extractFriendlyError } from '../lib/firebase';
 import {
   ADAPTATION_STATUSES,
   ADAPTATION_TYPES,
-  ADMIN_EMAIL,
+  isOwnerAccount,
   formatAdaptationStatus,
   formatAdaptationType,
   formatTitleType,
@@ -155,7 +155,7 @@ export function AdaptationsPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+  const isAdmin = isOwnerAccount(user);
 
   const [tab, setTab] = useState<'confirmed' | 'rumors'>('confirmed');
   const [yearFilter, setYearFilter] = useState<YearFilter>('all');
@@ -493,18 +493,18 @@ export function AdaptationsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {isAdmin && pre2027Count > 0 && (
-            <button
-              type="button"
-              onClick={() => setCleanupModalOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 hover:border-rose-400/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-4 h-4 text-rose-300" />
-              Delete Pre-2027 ({pre2027Count})
-            </button>
-          )}
-          {isAdmin && (
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {pre2027Count > 0 && (
+              <button
+                type="button"
+                onClick={() => setCleanupModalOpen(true)}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 hover:border-rose-400/60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-4 h-4 text-rose-300" />
+                Delete Pre-2027 ({pre2027Count})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
@@ -513,16 +513,16 @@ export function AdaptationsPage() {
               <Upload className="w-4 h-4 text-[#A78BFA]" />
               Bulk Import Adaptations CSV
             </button>
-          )}
-          <button
-            type="button"
-            onClick={openSuggestModal}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Suggest an adaptation
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={openSuggestModal}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Add Adaptation
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tabs + Filters */}
@@ -648,14 +648,16 @@ export function AdaptationsPage() {
                   Clear filters
                 </button>
               )}
-              <button
-                type="button"
-                onClick={openSuggestModal}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Suggest an adaptation
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={openSuggestModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Adaptation
+                </button>
+              )}
             </div>
           }
         />

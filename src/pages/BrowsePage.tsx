@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
+  BookOpen,
   BookPlus,
+  Flame,
+  Gem,
+  ImageIcon,
+  ImageOff,
   Loader2,
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
+  Star,
+  Swords,
   Tags,
   Trash2,
+  Trophy,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,6 +33,7 @@ import { SectionHeader } from '../components/SectionHeader';
 import {
   getTitlesByIdsBatch,
   getTitlesWithCoverCount,
+  getTitleTypeCounts,
   getTotalTitlesCount,
   listAllRemainingTitles,
   listRatingsByUser,
@@ -40,7 +51,7 @@ import { extractFriendlyError } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
-  ADMIN_EMAIL,
+  isOwnerAccount,
   formatTitleType,
   normalizePublicationStatus,
   normalizeTitleType,
@@ -56,6 +67,7 @@ import {
 
 const PAGE_SIZE = 24;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const NEW_ADDITIONS_TYPES = new Set<TitleType>(['manga', 'manhwa', 'manhua', 'comic']);
 type SortOption = 'newest' | 'popular' | 'az';
 type CoverFilter = 'all' | 'has_cover' | 'missing_cover';
 
@@ -102,10 +114,13 @@ interface MergedActivity {
 export function BrowsePage() {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const reducedMotion = useReducedMotion();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const catalogRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+  const isAdmin = isOwnerAccount(user);
 
   // Initialize filter state from URL query params
   const [searchInput, setSearchInput] = useState(() => searchParams.get('q') ?? '');
@@ -142,6 +157,7 @@ export function BrowsePage() {
   const [popularTab, setPopularTab] = useState<'all' | 'manga' | 'manhwa' | 'novel'>('all');
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [serverHasCoverCount, setServerHasCoverCount] = useState<number | null>(null);
+  const [serverTypeCounts, setServerTypeCounts] = useState<Partial<Record<TitleType, number>>>({});
   const [hasMore, setHasMore] = useState(false);
   const [allLoaded, setAllLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -192,6 +208,20 @@ export function BrowsePage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  // Focus search input when arriving via navbar Search quick-jump button
+  useEffect(() => {
+    const focusKey = (location.state as { focusSearch?: number } | null)?.focusSearch;
+    if (!focusKey) return;
+    const timer = window.setTimeout(() => {
+      searchInputRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      searchInputRef.current?.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [location.state, reducedMotion]);
+
   // Fetch signed-in user's library entries to count real adds, recent adds, and completions
   useEffect(() => {
     if (!user) {
@@ -218,17 +248,26 @@ export function BrowsePage() {
     setAllLoaded(false);
     setVisibleLimit(PAGE_SIZE);
     try {
-      const [count, withCoverCount, firstPage, statsRows, recentRatingRows, topWorldRated] =
-        await Promise.all([
-          getTotalTitlesCount(),
-          getTitlesWithCoverCount(),
-          listTitlesPage(PAGE_SIZE, null),
-          listTitleStats().catch(() => [] as TitleStatsRecord[]),
-          listRecentRatings(7).catch(() => [] as RatingRecord[]),
-          listTopWorldRatedTitles(250).catch(() => [] as TitleRecord[]),
-        ]);
+      const [
+        count,
+        withCoverCount,
+        typeCountMap,
+        firstPage,
+        statsRows,
+        recentRatingRows,
+        topWorldRated,
+      ] = await Promise.all([
+        getTotalTitlesCount(),
+        getTitlesWithCoverCount(),
+        getTitleTypeCounts().catch(() => ({}) as Partial<Record<TitleType, number>>),
+        listTitlesPage(PAGE_SIZE, null),
+        listTitleStats().catch(() => [] as TitleStatsRecord[]),
+        listRecentRatings(7).catch(() => [] as RatingRecord[]),
+        listTopWorldRatedTitles(250).catch(() => [] as TitleRecord[]),
+      ]);
       setTotalCount(count);
       setServerHasCoverCount(withCoverCount >= 0 ? Math.min(count, withCoverCount) : null);
+      setServerTypeCounts(typeCountMap);
       setTitles(firstPage.items);
       setTitleStats(statsRows);
       setRecentRatings(recentRatingRows);
@@ -454,8 +493,14 @@ export function BrowsePage() {
       };
     }
 
-    // 1. New Additions = created_at DESC (unchanged)
-    const newAdditionsSorted = [...titles]
+    // 1. New Additions = non-novel titles with a cover, sorted by created_at DESC
+    const newAdditionsSorted = shelfPool
+      .filter(
+        (item) =>
+          hasCoverUrl(item) &&
+          item.type !== null &&
+          NEW_ADDITIONS_TYPES.has(item.type),
+      )
       .sort((a, b) => {
         const diff = (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0);
         if (diff !== 0) return diff;
@@ -673,16 +718,55 @@ export function BrowsePage() {
     ? titles.length
     : Math.max(totalCount ?? 0, titles.length);
 
+  const globalCoverSummary = useMemo(() => {
+    if (allLoaded) {
+      let withCovers = 0;
+      for (const item of titles) {
+        if (hasCoverUrl(item)) withCovers += 1;
+      }
+      return {
+        total: titles.length,
+        withCovers,
+        missingCovers: Math.max(0, titles.length - withCovers),
+      };
+    }
+    if (totalCount !== null && serverHasCoverCount !== null) {
+      return {
+        total: effectiveTotal,
+        withCovers: Math.min(effectiveTotal, serverHasCoverCount),
+        missingCovers: Math.max(0, effectiveTotal - serverHasCoverCount),
+      };
+    }
+    return null;
+  }, [allLoaded, titles, totalCount, serverHasCoverCount, effectiveTotal]);
+
+  const categoryCounts = useMemo<Partial<Record<TitleType, number>>>(() => {
+    if (allLoaded) {
+      const counts: Partial<Record<TitleType, number>> = {
+        manga: 0,
+        manhwa: 0,
+        manhua: 0,
+        novel: 0,
+        comic: 0,
+      };
+      for (const item of titles) {
+        if (item.type) counts[item.type] = (counts[item.type] ?? 0) + 1;
+      }
+      return counts;
+    }
+    return serverTypeCounts;
+  }, [allLoaded, titles, serverTypeCounts]);
+
   const subtitleText = useMemo(() => {
     if (loading) return 'Loading titles...';
     if (loadingAll) {
       return `Scanning all ${effectiveTotal.toLocaleString()} titles...`;
     }
-    if (hasFilters) {
-      return `${filteredAndSortedTitles.length.toLocaleString()} matching · ${effectiveTotal.toLocaleString()} total`;
+    if (globalCoverSummary) {
+      return `${globalCoverSummary.total.toLocaleString()} titles · ${globalCoverSummary.withCovers.toLocaleString()} with covers · ${globalCoverSummary.missingCovers.toLocaleString()} missing`;
     }
     return `${effectiveTotal.toLocaleString()} unique titles in your catalog`;
-  }, [loading, loadingAll, hasFilters, filteredAndSortedTitles.length, effectiveTotal]);
+  }, [loading, loadingAll, globalCoverSummary, effectiveTotal]);
 
   const clearFilters = () => {
     setSearchInput('');
@@ -697,55 +781,184 @@ export function BrowsePage() {
   return (
     <MotionPage className="pb-16">
       {/* Hero Discovery Header */}
-      <div className="relative overflow-hidden border-b border-[#7C3AED]/15 bg-gradient-to-b from-[#17122B]/80 via-[#0F0E18] to-[#0A0A0F]">
+      <section className="relative overflow-hidden border-b border-[#7C3AED]/20 bg-gradient-to-br from-[#191136] via-[#0F0C20] to-[#0A0A0F] hero-gradient-shift">
+        {/* Animated gradient mesh & radial glow */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/4 h-72 w-96 rounded-full bg-[#7C3AED]/20 blur-3xl hero-mesh-a"
+          className="pointer-events-none absolute -top-32 left-[12%] h-80 w-[28rem] rounded-full bg-[#7C3AED]/28 blur-[100px] hero-mesh-a"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-16 right-1/4 h-64 w-80 rounded-full bg-indigo-500/15 blur-3xl hero-mesh-b"
+          className="pointer-events-none absolute -top-20 right-[10%] h-72 w-96 rounded-full bg-indigo-500/22 blur-[95px] hero-mesh-b"
         />
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-6">
-          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#F5F5F7]">
-                Discover
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-28 left-1/2 h-56 w-[44rem] rounded-full bg-fuchsia-600/12 blur-[100px] hero-radial-glow"
+        />
+        {/* Subtle radial spotlight behind headline */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(139,92,246,0.16),transparent_55%)]"
+        />
+
+        {/* Floating decorative icons (disabled under prefers-reduced-motion) */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden hidden sm:block">
+          <motion.div
+            animate={
+              reducedMotion
+                ? undefined
+                : { y: [0, -10, 0], rotate: [0, 8, 0], opacity: [0.35, 0.55, 0.35] }
+            }
+            transition={{ duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute top-10 right-[16%] text-[#C4B5FD]/40"
+          >
+            <Sparkles className="w-7 h-7" />
+          </motion.div>
+          <motion.div
+            animate={
+              reducedMotion
+                ? undefined
+                : { y: [0, 9, 0], rotate: [0, -7, 0], opacity: [0.28, 0.48, 0.28] }
+            }
+            transition={{ duration: 7.8, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
+            className="absolute top-28 right-[8%] text-orange-400/35"
+          >
+            <Flame className="w-6 h-6" />
+          </motion.div>
+          <motion.div
+            animate={
+              reducedMotion
+                ? undefined
+                : { y: [0, -8, 0], rotate: [0, -10, 0], opacity: [0.24, 0.42, 0.24] }
+            }
+            transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut', delay: 1.2 }}
+            className="absolute bottom-8 right-[24%] text-indigo-300/30"
+          >
+            <Swords className="w-6 h-6" />
+          </motion.div>
+          <motion.div
+            animate={
+              reducedMotion
+                ? undefined
+                : { y: [0, 7, 0], scale: [1, 1.08, 1], opacity: [0.3, 0.5, 0.3] }
+            }
+            transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
+            className="absolute top-8 left-[46%] text-amber-300/30"
+          >
+            <Star className="w-5 h-5" />
+          </motion.div>
+          <motion.div
+            animate={
+              reducedMotion
+                ? undefined
+                : { y: [0, -9, 0], rotate: [0, 6, 0], opacity: [0.22, 0.38, 0.22] }
+            }
+            transition={{ duration: 9.2, repeat: Infinity, ease: 'easeInOut', delay: 1.8 }}
+            className="absolute bottom-10 left-[58%] text-violet-300/25"
+          >
+            <BookOpen className="w-6 h-6" />
+          </motion.div>
+        </div>
+
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 pb-7 sm:pb-8 space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5">
+            <div className="space-y-2.5 min-w-0">
+              {/* Animated Trending pill in hero corner */}
+              <div className="flex items-center gap-2.5">
+                <motion.span
+                  initial={reducedMotion ? false : { opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7C3AED]/30 via-fuchsia-500/25 to-orange-500/25 border border-[#A78BFA]/45 px-3 py-1 text-[11px] font-semibold tracking-wide text-[#F3E8FF] trending-pill-glow whitespace-nowrap"
+                >
+                  <Flame className="w-3.5 h-3.5 text-orange-400" />
+                  <span>Trending</span>
+                </motion.span>
+                {hasFilters && !loading && (
+                  <span className="text-xs font-medium text-[#C4B5FD] tabular-nums whitespace-nowrap">
+                    {filteredAndSortedTitles.length.toLocaleString()} matching
+                  </span>
+                )}
+              </div>
+
+              <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-bold tracking-tight leading-[1.05]">
+                <span className="bg-gradient-to-r from-[#FFFFFF] via-[#DDD6FE] to-[#A78BFA] bg-clip-text text-transparent">
+                  Discover
+                </span>
               </h1>
-              <p className="text-sm text-[#9CA3AF] mt-1 tabular-nums">{subtitleText}</p>
+              <p className="text-sm sm:text-[15px] text-[#B4B6C7] tabular-nums">
+                {subtitleText}
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {user && (
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setDedupeModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#9CA3AF] hover:text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#C4C7D4] hover:text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Remove Duplicates
                 </button>
-              )}
-              <Link
-                to="/import"
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/50 rounded-xl transition-colors whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#A78BFA]" />
-                Import CSV
-              </Link>
-              <button
-                type="button"
-                onClick={() => setManualModalOpen(true)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-lg shadow-[#7C3AED]/25"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Title
-              </button>
-            </div>
+                <Link
+                  to="/import"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  Import CSV
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setManualModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-lg shadow-[#7C3AED]/30"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Title
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Category Chips */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-4 px-4 sm:mx-0 sm:px-0">
+            {TITLE_TYPES.map((type) => {
+              const active = selectedType === type;
+              const count = categoryCounts[type];
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setSelectedType(active ? null : type);
+                    scrollToCatalog();
+                  }}
+                  className={`group inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border backdrop-blur-md transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                    active
+                      ? 'bg-[#7C3AED] border-[#A78BFA] text-white shadow-[0_8px_24px_-10px_rgba(124,58,237,0.85)]'
+                      : 'bg-[#171529]/65 border-[#8B5CF6]/25 text-[#E5E7EB] hover:bg-[#231D42]/80 hover:border-[#A78BFA]/60 hover:text-white'
+                  }`}
+                >
+                  <span>{formatTitleType(type)}</span>
+                  {typeof count === 'number' && (
+                    <span
+                      className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[#0A0A0F]/65 text-[#C4B5FD] group-hover:text-white'
+                      }`}
+                    >
+                      {count.toLocaleString()}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {isAdmin && !loading && actionOnlyCount > 0 && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1A1530]/75 border border-[#7C3AED]/30 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1A1530]/80 border border-[#7C3AED]/30 px-4 py-2.5 text-xs">
               <span className="inline-flex items-center gap-2 text-[#D8D4F2]">
                 <Tags className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
                 <span>
@@ -762,22 +975,23 @@ export function BrowsePage() {
             </div>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Sticky Visible Filter Bar */}
-      <div className="sticky top-14 md:top-16 z-30 glass-elevated border-x-0 border-t-0 border-b border-[#7C3AED]/20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 space-y-3">
-          {/* Primary row: Search + Sort + Mobile Filters toggle */}
+      {/* Sleek Sticky Glass Filter Toolbar */}
+      <div className="sticky top-14 md:top-16 z-30 pt-3 pb-2 px-4 sm:px-6 lg:px-8 pointer-events-none">
+        <div className="max-w-7xl mx-auto pointer-events-auto rounded-2xl glass-elevated border border-[#8B5CF6]/25 px-3.5 sm:px-5 py-3 space-y-3">
+          {/* Primary row: Search + Sort + Clear all + Mobile Filters toggle */}
           <div className="flex items-center gap-2.5">
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search titles, authors, genres, or tags..."
                 aria-label="Search titles by name, author, genre, or tag"
-                className="w-full rounded-xl bg-[#0A0A0F]/85 border border-[#26263A] pl-10 pr-9 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+                className="w-full rounded-xl bg-[#0A0A0F]/80 border border-[#2C2B42] pl-10 pr-9 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/20 transition-all"
               />
               {searchInput && (
                 <button
@@ -799,7 +1013,7 @@ export function BrowsePage() {
                 id="browse-sort"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="rounded-xl bg-[#0A0A0F]/85 border border-[#26263A] px-3 py-2 text-xs font-medium text-[#F5F5F7] focus:border-[#8B5CF6] focus:outline-none cursor-pointer"
+                className="rounded-xl bg-[#0A0A0F]/80 border border-[#2C2B42] px-3 py-2 text-xs font-medium text-[#F5F5F7] focus:border-[#8B5CF6] focus:outline-none cursor-pointer"
               >
                 <option value="newest">Newest</option>
                 <option value="popular">Popular</option>
@@ -810,10 +1024,10 @@ export function BrowsePage() {
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((prev) => !prev)}
-              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors shrink-0 cursor-pointer ${
+              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
                 mobileFiltersOpen || activeFilterCount > 0
-                  ? 'bg-[#7C3AED]/20 border-[#8B5CF6]/60 text-[#E9D5FF]'
-                  : 'bg-[#0A0A0F]/85 border-[#26263A] text-[#9CA3AF]'
+                  ? 'bg-[#7C3AED]/25 border-[#8B5CF6]/65 text-[#F3E8FF]'
+                  : 'bg-[#0A0A0F]/80 border-[#2C2B42] text-[#9CA3AF]'
               }`}
               aria-expanded={mobileFiltersOpen}
             >
@@ -825,16 +1039,17 @@ export function BrowsePage() {
               <button
                 type="button"
                 onClick={clearFilters}
-                className="hidden md:inline-flex items-center gap-1 text-xs text-[#9CA3AF] hover:text-[#F5F5F7] underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#E9D5FF] hover:text-white bg-[#7C3AED]/15 hover:bg-[#7C3AED]/30 border border-[#8B5CF6]/35 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                Reset
+                <X className="w-3.5 h-3.5" />
+                Clear all
               </button>
             )}
           </div>
 
           {/* Filter Chips Row */}
-          <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} md:block space-y-2.5`}>
-            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5 lg:gap-5">
+          <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} md:block space-y-2.5 pt-2 border-t border-[#26263A]/80`}>
+            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5 lg:gap-x-5 lg:gap-y-2">
               {/* Mobile sort */}
               <div className="flex md:hidden items-center justify-between gap-2">
                 <span className="text-xs text-[#9CA3AF]">Sort</span>
@@ -842,7 +1057,7 @@ export function BrowsePage() {
                   aria-label="Sort catalog"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
-                  className="rounded-xl bg-[#0A0A0F]/85 border border-[#26263A] px-3 py-1.5 text-xs text-[#F5F5F7] focus:border-[#8B5CF6] focus:outline-none"
+                  className="rounded-xl bg-[#0A0A0F]/80 border border-[#2C2B42] px-3 py-1.5 text-xs text-[#F5F5F7] focus:border-[#8B5CF6] focus:outline-none"
                 >
                   <option value="newest">Newest</option>
                   <option value="popular">Popular</option>
@@ -851,7 +1066,7 @@ export function BrowsePage() {
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <span className="text-[11px] font-medium text-[#6B7280] mr-1 shrink-0">
+                <span className="text-[11px] font-medium text-[#7B7F94] mr-1 shrink-0">
                   Type
                 </span>
                 {TITLE_TYPES.map((type) => {
@@ -860,11 +1075,12 @@ export function BrowsePage() {
                     <button
                       key={type}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setSelectedType(active ? null : type)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                          : 'bg-[#0A0A0F]/70 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#7C3AED]/45'
+                          ? 'bg-[#7C3AED] border-[#A78BFA]/80 text-white shadow-[0_4px_14px_-4px_rgba(124,58,237,0.85)]'
+                          : 'bg-[#0A0A0F]/65 border-[#2C2B42] text-[#A1A5B7] hover:text-[#F5F5F7] hover:border-[#7C3AED]/50'
                       }`}
                     >
                       {formatTitleType(type)}
@@ -874,7 +1090,7 @@ export function BrowsePage() {
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <span className="text-[11px] font-medium text-[#6B7280] mr-1 shrink-0">
+                <span className="text-[11px] font-medium text-[#7B7F94] mr-1 shrink-0">
                   Status
                 </span>
                 {PUBLICATION_STATUSES.map((status) => {
@@ -883,11 +1099,12 @@ export function BrowsePage() {
                     <button
                       key={status}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setSelectedStatus(active ? null : status)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                          : 'bg-[#0A0A0F]/70 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#7C3AED]/45'
+                          ? 'bg-[#7C3AED] border-[#A78BFA]/80 text-white shadow-[0_4px_14px_-4px_rgba(124,58,237,0.85)]'
+                          : 'bg-[#0A0A0F]/65 border-[#2C2B42] text-[#A1A5B7] hover:text-[#F5F5F7] hover:border-[#7C3AED]/50'
                       }`}
                     >
                       {status}
@@ -897,7 +1114,7 @@ export function BrowsePage() {
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <span className="text-[11px] font-medium text-[#6B7280] mr-1 shrink-0">
+                <span className="text-[11px] font-medium text-[#7B7F94] mr-1 shrink-0">
                   Cover
                 </span>
                 {(() => {
@@ -923,11 +1140,16 @@ export function BrowsePage() {
                       : null;
                   return (
                     [
-                      { key: 'all', label: 'All', count: chipAll },
-                      { key: 'has_cover', label: 'Has cover', count: chipHas },
-                      { key: 'missing_cover', label: 'Missing cover', count: chipMissing },
+                      { key: 'all', label: 'All', count: chipAll, icon: null },
+                      { key: 'has_cover', label: 'Has cover', count: chipHas, icon: ImageIcon },
+                      {
+                        key: 'missing_cover',
+                        label: 'Missing cover',
+                        count: chipMissing,
+                        icon: ImageOff,
+                      },
                     ] as const
-                  ).map(({ key, label, count }) => {
+                  ).map(({ key, label, count, icon: ChipIcon }) => {
                     const active = coverFilter === key;
                     return (
                       <button
@@ -935,13 +1157,14 @@ export function BrowsePage() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setCoverFilter(key)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
                           active
-                            ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                            : 'bg-[#0A0A0F]/70 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#7C3AED]/45'
+                            ? 'bg-[#7C3AED] border-[#A78BFA]/80 text-white shadow-[0_4px_14px_-4px_rgba(124,58,237,0.85)]'
+                            : 'bg-[#0A0A0F]/65 border-[#2C2B42] text-[#A1A5B7] hover:text-[#F5F5F7] hover:border-[#7C3AED]/50'
                         }`}
                       >
-                        {count !== null ? `${label} (${count.toLocaleString()})` : label}
+                        {ChipIcon && <ChipIcon className="w-3 h-3 opacity-80" />}
+                        <span>{count !== null ? `${label} (${count.toLocaleString()})` : label}</span>
                       </button>
                     );
                   });
@@ -951,7 +1174,7 @@ export function BrowsePage() {
 
             {availableGenres.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                <span className="text-[11px] font-medium text-[#6B7280] mr-1 shrink-0">
+                <span className="text-[11px] font-medium text-[#7B7F94] mr-1 shrink-0">
                   Genres (any)
                 </span>
                 {availableGenres.map((genre) => {
@@ -962,11 +1185,12 @@ export function BrowsePage() {
                     <button
                       key={genre}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleToggleGenre(genre)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                          : 'bg-[#0A0A0F]/70 border-[#26263A] text-[#C4B5FD]/85 hover:text-white hover:border-[#7C3AED]/50'
+                          ? 'bg-[#7C3AED] border-[#A78BFA]/80 text-white shadow-[0_4px_14px_-4px_rgba(124,58,237,0.85)]'
+                          : 'bg-[#0A0A0F]/65 border-[#2C2B42] text-[#C4B5FD]/85 hover:text-white hover:border-[#7C3AED]/55'
                       }`}
                     >
                       {genre}
@@ -980,9 +1204,10 @@ export function BrowsePage() {
               <button
                 type="button"
                 onClick={clearFilters}
-                className="md:hidden text-xs text-[#A78BFA] hover:text-[#C4B5FD] underline underline-offset-4 cursor-pointer"
+                className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#E9D5FF] bg-[#7C3AED]/20 border border-[#8B5CF6]/40 rounded-lg cursor-pointer"
               >
-                Reset all filters
+                <X className="w-3.5 h-3.5" />
+                Clear all
               </button>
             )}
           </div>
@@ -990,27 +1215,45 @@ export function BrowsePage() {
       </div>
 
       {/* Main Content Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 sm:pt-9 space-y-12">
         {/* Horizontal Discovery Shelves (unfiltered view) */}
         {!loading && !hasFilters && sortBy === 'newest' && titles.length > 0 && (
           <div className="space-y-11 pb-10 border-b border-[#7C3AED]/15">
-            <DiscoveryShelf
-              title="New Additions"
-              subtitle="Sorted by created date (newest first)"
-              items={shelves.newAdditions}
-              actionLabel="Browse all"
-              onAction={scrollToCatalog}
-            />
+            {shelves.newAdditions.length >= 3 && (
+              <DiscoveryShelf
+                title="New Additions"
+                subtitle="Sorted by created date (newest first)"
+                icon={<Sparkles className="w-4 h-4" />}
+                iconBgClass="bg-violet-500/15 border-violet-400/35 text-violet-300"
+                accentGradient="from-violet-500 via-fuchsia-500 to-transparent"
+                sticker={{
+                  label: '✨ Fresh',
+                  className: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
+                }}
+                items={shelves.newAdditions}
+                actionLabel="View all"
+                onAction={scrollToCatalog}
+              />
+            )}
             <DiscoveryShelf
               title="Trending Now"
               subtitle="Titles with ratings or library adds in the last 7 days"
+              icon={<Flame className="w-4 h-4" />}
+              iconBgClass="bg-orange-500/15 border-orange-400/35 text-orange-300"
+              accentGradient="from-amber-400 via-orange-500 to-rose-500/0"
+              sticker={{
+                label: '🔥 Hot',
+                className: 'bg-orange-500/15 border-orange-400/35 text-orange-200',
+              }}
               items={shelves.trending}
+              actionLabel="View all"
+              onAction={scrollToCatalog}
               emptyMessage="Not enough activity yet"
               emptySubtext="Titles rated or added to libraries over the past 7 days will appear here."
             />
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-surface">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-surface overflow-x-auto max-w-full no-scrollbar">
                   {(
                     [
                       ['all', 'All Popular'],
@@ -1023,7 +1266,7 @@ export function BrowsePage() {
                       key={key}
                       type="button"
                       onClick={() => setPopularTab(key)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         popularTab === key
                           ? 'bg-[#7C3AED] text-white'
                           : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
@@ -1045,9 +1288,16 @@ export function BrowsePage() {
                         : 'Popular Novel'
                 }
                 subtitle="Sorted by world rating, then ReadSpace rating count, average, and library adds"
+                icon={<Trophy className="w-4 h-4" />}
+                iconBgClass="bg-amber-500/15 border-amber-400/35 text-amber-300"
+                accentGradient="from-sky-400 via-indigo-500 to-transparent"
+                sticker={{
+                  label: '⭐ All-Time',
+                  className: 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200',
+                }}
                 items={shelves.popular}
                 emptyMessage="No matching titles in this format yet"
-                actionLabel="Sort popular"
+                actionLabel="View all"
                 onAction={() => {
                   setSortBy('popular');
                   scrollToCatalog();
@@ -1057,7 +1307,16 @@ export function BrowsePage() {
             <DiscoveryShelf
               title="Hidden Gems"
               subtitle="World rating ≥ 8.0 with ≤ 10 ratings and ≤ 10 adds, excluding Popular"
+              icon={<Gem className="w-4 h-4" />}
+              iconBgClass="bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+              accentGradient="from-emerald-400 via-teal-500 to-transparent"
+              sticker={{
+                label: '💎 Gems',
+                className: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
+              }}
               items={shelves.hiddenGems}
+              actionLabel="View all"
+              onAction={scrollToCatalog}
               emptyMessage="No hidden gems yet"
               emptySubtext="Titles with a world rating of 8.0+ and few or no community ratings appear here once outside Popular."
             />
@@ -1065,6 +1324,9 @@ export function BrowsePage() {
               <DiscoveryShelf
                 title="Recommended for You"
                 subtitle="Matched to your favorite genres, formats, and similar readers — excluding titles in your library"
+                icon={<Sparkles className="w-4 h-4" />}
+                iconBgClass="bg-fuchsia-500/15 border-fuchsia-400/35 text-fuchsia-300"
+                accentGradient="from-fuchsia-400 via-violet-500 to-transparent"
                 items={personalizedRecs.forYou.map((r) => ({
                   item: r.title,
                   reason: r.reason,
@@ -1077,6 +1339,9 @@ export function BrowsePage() {
                   key={shelf.source.id}
                   title={`Because you read ${shelf.source.title}`}
                   subtitle="Ranked by shared genres, format, and rating proximity"
+                  icon={<BookOpen className="w-4 h-4" />}
+                  iconBgClass="bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
+                  accentGradient="from-indigo-400 via-violet-500 to-transparent"
                   items={shelf.recommendations.map((r) => ({
                     item: r.title,
                     reason: r.reason,
@@ -1087,7 +1352,7 @@ export function BrowsePage() {
         )}
 
         {/* Main Catalog Grid */}
-        <div ref={catalogRef} className="scroll-mt-40 space-y-5">
+        <div ref={catalogRef} className="scroll-mt-48 md:scroll-mt-56 space-y-5">
           {loading ? (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
               {Array.from({ length: 10 }).map((_, idx) => (
@@ -1133,26 +1398,32 @@ export function BrowsePage() {
             ) : (
               <EmptyState
                 icon={BookPlus}
-                title="No titles yet — import a CSV or add one manually"
-                description="ReadSpace never auto-populates titles from external sites. Bring your own list via CSV or create your first entry."
+                title={isAdmin ? 'No titles yet — import a CSV or add one manually' : 'No titles in the catalog yet'}
+                description={
+                  isAdmin
+                    ? 'ReadSpace never auto-populates titles from external sites. Bring your own list via CSV or create your first entry.'
+                    : 'Check back soon once the catalog owner publishes titles.'
+                }
                 actions={
-                  <>
-                    <Link
-                      to="/import"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors"
-                    >
-                      <Upload className="w-4 h-4" />
-                      Import CSV
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => setManualModalOpen(true)}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add Manually
-                    </button>
-                  </>
+                  isAdmin ? (
+                    <>
+                      <Link
+                        to="/import"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors"
+                      >
+                        <Upload className="w-4 h-4" />
+                        Import CSV
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setManualModalOpen(true)}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Manually
+                      </button>
+                    </>
+                  ) : undefined
                 }
               />
             )
@@ -1164,8 +1435,24 @@ export function BrowsePage() {
               />
 
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
-                {displayedTitles.map((item) => (
-                  <TitleCard key={item.id} item={item} />
+                {displayedTitles.map((item, idx) => (
+                  <motion.div
+                    key={item.id}
+                    initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : {
+                            duration: 0.34,
+                            delay: Math.min(idx % PAGE_SIZE, 10) * 0.035,
+                            ease: [0.16, 1, 0.3, 1],
+                          }
+                    }
+                    className="h-full"
+                  >
+                    <TitleCard item={item} />
+                  </motion.div>
                 ))}
               </div>
 
@@ -1217,22 +1504,26 @@ export function BrowsePage() {
         </div>
       </div>
 
-      <ManualAddModal
-        open={manualModalOpen}
-        onClose={() => setManualModalOpen(false)}
-        onCreated={(created) => {
-          setTitles((prev) => [created, ...prev]);
-          setTotalCount((prev) => (prev !== null ? prev + 1 : 1));
-        }}
-      />
+      {isAdmin && (
+        <>
+          <ManualAddModal
+            open={manualModalOpen}
+            onClose={() => setManualModalOpen(false)}
+            onCreated={(created) => {
+              setTitles((prev) => [created, ...prev]);
+              setTotalCount((prev) => (prev !== null ? prev + 1 : 1));
+            }}
+          />
 
-      <DedupeModal
-        open={dedupeModalOpen}
-        onClose={() => setDedupeModalOpen(false)}
-        onComplete={() => {
-          void fetchInitialCatalog();
-        }}
-      />
+          <DedupeModal
+            open={dedupeModalOpen}
+            onClose={() => setDedupeModalOpen(false)}
+            onComplete={() => {
+              void fetchInitialCatalog();
+            }}
+          />
+        </>
+      )}
     </MotionPage>
   );
 }

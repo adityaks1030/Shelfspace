@@ -14,7 +14,7 @@ import {
 } from '../lib/data';
 import { checkAndAwardBadges } from '../lib/social3c';
 import { extractFriendlyError } from '../lib/firebase';
-import { ADMIN_EMAIL, LIMITS, type TitleRecord } from '../types/readspace';
+import { isOwnerAccount, LIMITS, type TitleRecord } from '../types/readspace';
 
 interface DualRatingPanelProps {
   title: TitleRecord;
@@ -24,7 +24,7 @@ interface DualRatingPanelProps {
 export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps) {
   const { user } = useAuth();
   const { showToast } = useToast();
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+  const isAdmin = isOwnerAccount(user);
 
   const [userScore, setUserScore] = useState<number | null>(null);
   const [hoveredScore, setHoveredScore] = useState<number | null>(null);
@@ -320,73 +320,75 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
       </div>
 
       {/* Mod-only World Rating Editor Modal */}
-      <Modal
-        open={worldModalOpen}
-        onClose={() => setWorldModalOpen(false)}
-        title="Set World Rating (External)"
-      >
-        <form onSubmit={handleSaveWorldRating} className="space-y-4">
-          <p className="text-xs text-[#9CA3AF] leading-relaxed">
-            Manually record an external reference rating for{' '}
-            <span className="text-[#F5F5F7] font-medium">{title.title}</span>. This is
-            never mixed into the ReadSpace community rating.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="world-rating-score"
-                className="block text-xs font-medium text-[#9CA3AF] mb-1.5"
-              >
-                Score (0–10, blank to clear)
-              </label>
-              <input
-                id="world-rating-score"
-                type="number"
-                step="0.1"
-                min="0"
-                max="10"
-                value={worldScoreDraft}
-                onChange={(e) => setWorldScoreDraft(e.target.value)}
-                placeholder="e.g. 8.7"
-                className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm font-mono text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-              />
+      {isAdmin && (
+        <Modal
+          open={worldModalOpen}
+          onClose={() => setWorldModalOpen(false)}
+          title="Set World Rating (External)"
+        >
+          <form onSubmit={handleSaveWorldRating} className="space-y-4">
+            <p className="text-xs text-[#9CA3AF] leading-relaxed">
+              Manually record an external reference rating for{' '}
+              <span className="text-[#F5F5F7] font-medium">{title.title}</span>. This is
+              never mixed into the ReadSpace community rating.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="world-rating-score"
+                  className="block text-xs font-medium text-[#9CA3AF] mb-1.5"
+                >
+                  Score (0–10, blank to clear)
+                </label>
+                <input
+                  id="world-rating-score"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="10"
+                  value={worldScoreDraft}
+                  onChange={(e) => setWorldScoreDraft(e.target.value)}
+                  placeholder="e.g. 8.7"
+                  className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm font-mono text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="world-rating-source"
+                  className="block text-xs font-medium text-[#9CA3AF] mb-1.5"
+                >
+                  Source label
+                </label>
+                <input
+                  id="world-rating-source"
+                  type="text"
+                  maxLength={LIMITS.WORLD_SOURCE_MAX}
+                  value={worldSourceDraft}
+                  onChange={(e) => setWorldSourceDraft(e.target.value)}
+                  placeholder="MAL, AniList, External"
+                  className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+                />
+              </div>
             </div>
-            <div>
-              <label
-                htmlFor="world-rating-source"
-                className="block text-xs font-medium text-[#9CA3AF] mb-1.5"
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setWorldModalOpen(false)}
+                className="px-4 py-2 text-sm text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer"
               >
-                Source label
-              </label>
-              <input
-                id="world-rating-source"
-                type="text"
-                maxLength={LIMITS.WORLD_SOURCE_MAX}
-                value={worldSourceDraft}
-                onChange={(e) => setWorldSourceDraft(e.target.value)}
-                placeholder="MAL, AniList, External"
-                className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-              />
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingWorld}
+                className="px-5 py-2 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+              >
+                {savingWorld ? 'Saving...' : 'Save World Rating'}
+              </button>
             </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setWorldModalOpen(false)}
-              className="px-4 py-2 text-sm text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={savingWorld}
-              className="px-5 py-2 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
-            >
-              {savingWorld ? 'Saving...' : 'Save World Rating'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

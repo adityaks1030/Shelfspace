@@ -100,18 +100,25 @@ export function NotificationBell() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
-        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#14141F] hover:bg-[#1B1B29] border border-[#26263A] text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+        aria-expanded={open}
+        className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+          open
+            ? 'bg-[#7C3AED]/20 border-[#8B5CF6]/55 text-white'
+            : unreadCount > 0
+              ? 'bg-[#161426]/90 hover:bg-[#1E1A36] border-[#7C3AED]/45 text-[#E9D5FF] hover:text-white'
+              : 'bg-[#14141F]/80 hover:bg-[#1B1B29] border-white/[0.08] text-[#D1D5DB] hover:text-white'
+        }`}
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#7C3AED] text-[10px] font-mono font-bold text-white flex items-center justify-center ring-2 ring-[#0A0A0F] tabular-nums">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#7C3AED] text-[10px] font-mono font-bold text-white flex items-center justify-center ring-2 ring-[#0A0A0F] tabular-nums bell-unread-pulse">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-[#14141F] border border-[#26263A] shadow-2xl shadow-black/60 overflow-hidden z-50">
+        <div className="absolute right-0 mt-2.5 w-[calc(100vw-2rem)] max-w-sm sm:w-96 rounded-2xl bg-[#12111E]/95 backdrop-blur-xl border border-[#8B5CF6]/30 shadow-2xl shadow-black/70 overflow-hidden z-50">
           <div className="flex items-center justify-between px-4 py-3 border-b border-[#26263A]">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-[#F5F5F7]">Notifications</span>

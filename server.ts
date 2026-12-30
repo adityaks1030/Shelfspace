@@ -1,12 +1,95 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const DEFAULT_OWNER_EMAIL = 'lesgo101010@gmail.com';
+const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const firebaseProjectId = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+      projectId?: string;
+    };
+    return typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+  } catch {
+    return '';
+  }
+})();
+
+const adminApp = getApps().length
+  ? getApp()
+  : initializeApp(firebaseProjectId ? { projectId: firebaseProjectId } : undefined);
+const adminAuth = getAuth(adminApp);
+
+function getConfiguredOwnerUid(): string {
+  return (process.env.OWNER_UID ?? '').trim();
+}
+
+function getConfiguredOwnerEmail(): string {
+  return (process.env.OWNER_EMAIL || DEFAULT_OWNER_EMAIL).trim().toLowerCase();
+}
+
+async function requireOwnerAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({
+      ok: false,
+      error: 'Authentication required.',
+      status: 401,
+    });
+    return;
+  }
+
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) {
+    res.status(401).json({
+      ok: false,
+      error: 'Authentication required.',
+      status: 401,
+    });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const ownerUid = getConfiguredOwnerUid();
+    const ownerEmail = getConfiguredOwnerEmail();
+
+    const isAuthorized = ownerUid
+      ? decoded.uid === ownerUid
+      : decoded.email_verified === true &&
+        typeof decoded.email === 'string' &&
+        decoded.email.trim().toLowerCase() === ownerEmail;
+
+    if (!isAuthorized) {
+      res.status(403).json({
+        ok: false,
+        error: 'Forbidden: owner account required.',
+        status: 403,
+      });
+      return;
+    }
+
+    next();
+  } catch {
+    res.status(401).json({
+      ok: false,
+      error: 'Invalid or expired authentication token.',
+      status: 401,
+    });
+  }
+}
 
 const USER_AGENT = 'ReadSpace/1.0 (cover-backfill; contact@readspace.app)';
 const OPENLIBRARY_COVER_PREFIX = 'https://covers.openlibrary.org/';
@@ -199,6 +282,7 @@ interface JikanMangaItem {
   title_japanese?: string | null;
   title_synonyms?: string[] | null;
   titles?: Array<{ type?: string; title?: string }> | null;
+  synopsis?: string | null;
   images?: {
     jpg?: {
       image_url?: string | null;
@@ -624,6 +708,434 @@ async function searchNovelCover(
   };
 }
 
+const MIN_DESCRIPTION_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 3000;
+const DESCRIPTION_USER_AGENT = 'ReadSpace/1.0 (description-backfill)';
+const DESCRIPTION_TIMEOUT_MS = 10_000;
+const DESCRIPTION_HEADERS: Record<string, string> = {
+  Accept: 'application/json',
+  'User-Agent': DESCRIPTION_USER_AGENT,
+};
+const KITSU_HEADERS: Record<string, string> = {
+  Accept: 'application/vnd.api+json',
+  'User-Agent': DESCRIPTION_USER_AGENT,
+};
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&hellip;/gi, '...')
+    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&#(\d+);/g, (_match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    });
+}
+
+function cleanDescriptionText(raw: string): string {
+  let text = raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li)>/gi, '\n\n')
+    .replace(/<[^>]*>/g, '');
+  text = decodeHtmlEntities(text);
+  // Strip any remaining angle-bracketed tags introduced after entity decoding
+  text = text.replace(/<[^>]*>/g, '');
+  // Strip "[Written by MAL Rewrite]" attribution if present in Kitsu synopses
+  text = text.replace(/\[\s*written by mal rewrite\s*\]/gi, '');
+  // Normalize whitespace & collapse extra breaks cleanly
+  text = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (text.length > MAX_DESCRIPTION_LENGTH) {
+    text = text.slice(0, MAX_DESCRIPTION_LENGTH).trim();
+  }
+  return text;
+}
+
+function scoreTitleCandidates(
+  search: string,
+  primaryTitles: string[],
+  allTitles: string[],
+): number {
+  const normSearch = normalizeTitleForStrictMatch(search);
+  const shortRaw = stripAfterColon(search);
+  const normShort = shortRaw ? normalizeTitleForStrictMatch(shortRaw) : '';
+  const primarySet = new Set(primaryTitles);
+
+  let bestScore = 0;
+  for (const raw of allTitles) {
+    const normCand = normalizeTitleForStrictMatch(raw);
+    if (!normCand) continue;
+    const isPrimary = primarySet.has(raw);
+    if (normCand === normSearch) {
+      bestScore = Math.max(bestScore, isPrimary ? 120 : 105);
+    } else if (normShort && normCand === normShort) {
+      bestScore = Math.max(bestScore, isPrimary ? 80 : 70);
+    } else if (normCand.startsWith(normSearch) || normSearch.startsWith(normCand)) {
+      bestScore = Math.max(bestScore, isPrimary ? 48 : 40);
+    } else if (` ${normCand} `.includes(` ${normSearch} `)) {
+      bestScore = Math.max(bestScore, isPrimary ? 32 : 25);
+    } else if (normCand.includes(normSearch)) {
+      bestScore = Math.max(bestScore, isPrimary ? 22 : 18);
+    }
+  }
+  return bestScore;
+}
+
+interface MangaDexMangaItem {
+  id?: string;
+  attributes?: {
+    title?: Record<string, string | undefined>;
+    altTitles?: Array<Record<string, string | undefined>>;
+    description?: Record<string, string | undefined>;
+  };
+}
+
+interface MangaDexSearchResponse {
+  data?: MangaDexMangaItem[];
+}
+
+interface KitsuMangaItem {
+  id?: string;
+  attributes?: {
+    canonicalTitle?: string | null;
+    titles?: Record<string, string | null | undefined>;
+    abbreviatedTitles?: string[] | null;
+    synopsis?: string | null;
+    description?: string | null;
+  };
+}
+
+interface KitsuSearchResponse {
+  data?: KitsuMangaItem[];
+}
+
+interface DescriptionSearchResult {
+  description: string | null;
+  matchedTitle: string | null;
+  source: 'mangadex' | 'kitsu' | null;
+  error: UpstreamError | null;
+  reason?: string;
+}
+
+async function searchMangaDexDescription(search: string): Promise<DescriptionSearchResult> {
+  const encoded = encodeURIComponent(search);
+  const url = `https://api.mangadex.org/manga?title=${encoded}&limit=3&includes[]=cover_art`;
+
+  const result = await fetchJsonWithTimeout<MangaDexSearchResponse>(
+    url,
+    'MangaDex',
+    DESCRIPTION_HEADERS,
+    DESCRIPTION_TIMEOUT_MS,
+  );
+  if (result.error) {
+    return { description: null, matchedTitle: null, source: 'mangadex', error: result.error };
+  }
+
+  const rawList = Array.isArray(result.data?.data) ? result.data.data : [];
+  if (rawList.length === 0) {
+    return {
+      description: null,
+      matchedTitle: null,
+      source: 'mangadex',
+      error: null,
+      reason: 'No matching title found on MangaDex',
+    };
+  }
+
+  const scored = rawList
+    .map((item) => {
+      const primary: string[] = [];
+      const all: string[] = [];
+      const titleMap = item.attributes?.title ?? {};
+      for (const val of Object.values(titleMap)) {
+        if (typeof val === 'string' && val.trim()) {
+          primary.push(val.trim());
+          all.push(val.trim());
+        }
+      }
+      if (Array.isArray(item.attributes?.altTitles)) {
+        for (const altObj of item.attributes.altTitles) {
+          if (!altObj || typeof altObj !== 'object') continue;
+          for (const val of Object.values(altObj)) {
+            if (typeof val === 'string' && val.trim()) {
+              all.push(val.trim());
+            }
+          }
+        }
+      }
+      const titleScore = scoreTitleCandidates(search, primary, all);
+      const descMap = item.attributes?.description ?? {};
+      const enRaw = typeof descMap.en === 'string' ? descMap.en.trim() : '';
+      const hasAnyDesc = Boolean(
+        enRaw || Object.values(descMap).some((v) => typeof v === 'string' && v.trim()),
+      );
+      return {
+        item,
+        primary,
+        titleScore,
+        total: titleScore + (enRaw ? 10 : hasAnyDesc ? 5 : 0),
+      };
+    })
+    .filter((entry) => entry.titleScore >= 18)
+    .sort((a, b) => b.total - a.total);
+
+  const best = scored[0];
+  if (!best) {
+    return {
+      description: null,
+      matchedTitle: null,
+      source: 'mangadex',
+      error: null,
+      reason: 'No strong normalized title match on MangaDex',
+    };
+  }
+
+  const matchedTitle = best.item.attributes?.title?.en?.trim() || best.primary[0] || search;
+  const descMap = best.item.attributes?.description ?? {};
+  let rawDesc = typeof descMap.en === 'string' && descMap.en.trim() ? descMap.en.trim() : '';
+  if (!rawDesc) {
+    const fallback = Object.values(descMap).find((v) => typeof v === 'string' && v.trim());
+    if (typeof fallback === 'string') rawDesc = fallback.trim();
+  }
+
+  if (!rawDesc) {
+    return {
+      description: null,
+      matchedTitle,
+      source: 'mangadex',
+      error: null,
+      reason: `Matched "${matchedTitle}" on MangaDex, but description is empty`,
+    };
+  }
+
+  const cleaned = cleanDescriptionText(rawDesc);
+  if (cleaned.length < MIN_DESCRIPTION_LENGTH) {
+    return {
+      description: null,
+      matchedTitle,
+      source: 'mangadex',
+      error: null,
+      reason: `MangaDex description too short (${cleaned.length} chars < ${MIN_DESCRIPTION_LENGTH})`,
+    };
+  }
+
+  return {
+    description: cleaned,
+    matchedTitle,
+    source: 'mangadex',
+    error: null,
+  };
+}
+
+async function searchKitsuDescription(search: string): Promise<DescriptionSearchResult> {
+  const encoded = encodeURIComponent(search);
+  const url = `https://kitsu.io/api/edge/manga?filter[text]=${encoded}&page[limit]=3`;
+
+  const result = await fetchJsonWithTimeout<KitsuSearchResponse>(
+    url,
+    'Kitsu',
+    KITSU_HEADERS,
+    DESCRIPTION_TIMEOUT_MS,
+  );
+  if (result.error) {
+    return { description: null, matchedTitle: null, source: 'kitsu', error: result.error };
+  }
+
+  const rawList = Array.isArray(result.data?.data) ? result.data.data : [];
+  if (rawList.length === 0) {
+    return {
+      description: null,
+      matchedTitle: null,
+      source: 'kitsu',
+      error: null,
+      reason: 'No matching title found on Kitsu',
+    };
+  }
+
+  const scored = rawList
+    .map((item) => {
+      const attrs = item.attributes ?? {};
+      const primary: string[] = [];
+      const all: string[] = [];
+      if (typeof attrs.canonicalTitle === 'string' && attrs.canonicalTitle.trim()) {
+        primary.push(attrs.canonicalTitle.trim());
+        all.push(attrs.canonicalTitle.trim());
+      }
+      if (attrs.titles && typeof attrs.titles === 'object') {
+        for (const val of Object.values(attrs.titles)) {
+          if (typeof val === 'string' && val.trim()) {
+            primary.push(val.trim());
+            all.push(val.trim());
+          }
+        }
+      }
+      if (Array.isArray(attrs.abbreviatedTitles)) {
+        for (const abbr of attrs.abbreviatedTitles) {
+          if (typeof abbr === 'string' && abbr.trim()) {
+            all.push(abbr.trim());
+          }
+        }
+      }
+      const titleScore = scoreTitleCandidates(search, primary, all);
+      const rawSyn =
+        (typeof attrs.synopsis === 'string' && attrs.synopsis.trim()) ||
+        (typeof attrs.description === 'string' && attrs.description.trim()) ||
+        '';
+      return {
+        item,
+        primary,
+        titleScore,
+        total: titleScore + (rawSyn ? 8 : 0),
+      };
+    })
+    .filter((entry) => entry.titleScore >= 18)
+    .sort((a, b) => b.total - a.total);
+
+  const best = scored[0];
+  if (!best) {
+    return {
+      description: null,
+      matchedTitle: null,
+      source: 'kitsu',
+      error: null,
+      reason: 'No strong normalized title match on Kitsu',
+    };
+  }
+
+  const attrs = best.item.attributes ?? {};
+  const matchedTitle =
+    (typeof attrs.canonicalTitle === 'string' && attrs.canonicalTitle.trim()) ||
+    best.primary[0] ||
+    search;
+
+  const rawSynopsis =
+    (typeof attrs.synopsis === 'string' && attrs.synopsis.trim()) ||
+    (typeof attrs.description === 'string' && attrs.description.trim()) ||
+    '';
+
+  if (!rawSynopsis) {
+    return {
+      description: null,
+      matchedTitle,
+      source: 'kitsu',
+      error: null,
+      reason: `Matched "${matchedTitle}" on Kitsu, but synopsis is empty`,
+    };
+  }
+
+  const cleaned = cleanDescriptionText(rawSynopsis);
+  if (cleaned.length < MIN_DESCRIPTION_LENGTH) {
+    return {
+      description: null,
+      matchedTitle,
+      source: 'kitsu',
+      error: null,
+      reason: `Kitsu synopsis too short (${cleaned.length} chars < ${MIN_DESCRIPTION_LENGTH})`,
+    };
+  }
+
+  return {
+    description: cleaned,
+    matchedTitle,
+    source: 'kitsu',
+    error: null,
+  };
+}
+
+async function handleDescriptionSearch(req: Request, res: Response): Promise<void> {
+  const params = extractSearchParams(req);
+  if (!params) {
+    res.status(400).json({
+      ok: false,
+      error: `Invalid search query (must be a non-empty string up to ${MAX_SEARCH_LENGTH} characters).`,
+      status: 400,
+    });
+    return;
+  }
+
+  let result: DescriptionSearchResult;
+  if (params.type === 'novel') {
+    result = await searchKitsuDescription(params.search);
+  } else {
+    const mdRes = await searchMangaDexDescription(params.search);
+    if (mdRes.description) {
+      result = mdRes;
+    } else {
+      const kitsuRes = await searchKitsuDescription(params.search);
+      if (kitsuRes.description) {
+        result = kitsuRes;
+      } else if (kitsuRes.error) {
+        result = kitsuRes;
+      } else if (mdRes.error) {
+        result = mdRes;
+      } else {
+        const mdReason = mdRes.reason || 'MangaDex miss';
+        const kitsuReason = kitsuRes.reason || 'Kitsu miss';
+        result = {
+          description: null,
+          matchedTitle: kitsuRes.matchedTitle || mdRes.matchedTitle,
+          source: null,
+          error: null,
+          reason: `${mdReason}; ${kitsuReason}`,
+        };
+      }
+    }
+  }
+
+  if (result.error) {
+    if (result.error.retryAfter) {
+      res.setHeader('Retry-After', String(result.error.retryAfter));
+    }
+    res.status(result.error.status).json({
+      ok: false,
+      error: result.error.error,
+      status: result.error.status,
+      retryAfter: result.error.retryAfter,
+    });
+    return;
+  }
+
+  if (!result.description) {
+    res.status(200).json({
+      ok: true,
+      found: false,
+      description: null,
+      matchedTitle: result.matchedTitle,
+      source: result.source,
+      reason: result.reason || 'No suitable synopsis found',
+    });
+    return;
+  }
+
+  res.status(200).json({
+    ok: true,
+    found: true,
+    description: result.description,
+    matchedTitle: result.matchedTitle,
+    source: result.source,
+  });
+}
+
 async function handleCoverSearch(req: Request, res: Response): Promise<void> {
   const params = extractSearchParams(req);
   if (!params) {
@@ -693,21 +1205,63 @@ async function handleCoverSearch(req: Request, res: Response): Promise<void> {
 
 async function startServer(): Promise<void> {
   const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+
   app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
+      );
+      res.setHeader('Cache-Control', 'no-store');
+    } else if (isProd) {
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader(
+        'Content-Security-Policy',
+        "base-uri 'self'; object-src 'none'; frame-ancestors 'none'",
+      );
+    } else {
+      // Allow the AI Studio preview iframe in development while still locking base-uri and object-src
+      res.setHeader(
+        'Content-Security-Policy',
+        "base-uri 'self'; object-src 'none'; frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+      );
+    }
+
+    next();
+  });
+
   app.use(express.json({ limit: '16kb' }));
 
-  app.get('/api/cover-search', (req, res) => {
+  app.get('/api/cover-search', (req, res, next) => {
+    void requireOwnerAuth(req, res, next);
+  }, (req, res) => {
     void handleCoverSearch(req, res);
   });
-  app.post('/api/cover-search', (req, res) => {
+  app.post('/api/cover-search', (req, res, next) => {
+    void requireOwnerAuth(req, res, next);
+  }, (req, res) => {
     void handleCoverSearch(req, res);
+  });
+  app.get('/api/description-search', (req, res, next) => {
+    void requireOwnerAuth(req, res, next);
+  }, (req, res) => {
+    void handleDescriptionSearch(req, res);
+  });
+  app.post('/api/description-search', (req, res, next) => {
+    void requireOwnerAuth(req, res, next);
+  }, (req, res) => {
+    void handleDescriptionSearch(req, res);
   });
 
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ ok: false, error: 'API route not found' });
   });
-
-  const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {

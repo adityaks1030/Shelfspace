@@ -27,7 +27,7 @@ export function TitleCard({ item, compact = false, shelfLabel, reasonChip }: Tit
     >
       <Link
         to={`/titles/${item.id}`}
-        className="flex h-full flex-col rounded-2xl glass-surface overflow-hidden transition-all duration-200 hover:border-[#8B5CF6]/55 hover:shadow-[0_14px_34px_-14px_rgba(124,58,237,0.38)] focus-visible:ring-2 focus-visible:ring-[#8B5CF6]"
+        className="relative flex h-full flex-col rounded-2xl glass-surface overflow-hidden transition-all duration-200 hover:border-[#A78BFA]/65 hover:shadow-[0_18px_38px_-14px_rgba(124,58,237,0.5),0_0_0_1px_rgba(167,139,250,0.2)] focus-visible:ring-2 focus-visible:ring-[#8B5CF6]"
       >
         <div className="relative overflow-hidden">
           <CoverImage

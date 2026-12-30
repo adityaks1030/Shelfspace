@@ -11,11 +11,13 @@ import {
   Download,
   FileSpreadsheet,
   Globe2,
+  ShieldCheck,
   Tags,
   Upload,
   X,
 } from 'lucide-react';
 import { MotionPage } from '../components/MotionPage';
+import { EmptyState } from '../components/EmptyState';
 import { ProgressBar } from '../components/ProgressBar';
 import { TypeBadge, StatusBadge } from '../components/Badges';
 import { BackfillPanel } from '../components/BackfillPanel';
@@ -25,6 +27,7 @@ import { useToast } from '../context/ToastContext';
 import { importTitlesInChunks } from '../lib/data';
 import { extractFriendlyError } from '../lib/firebase';
 import {
+  isOwnerAccount,
   LIMITS,
   normalizePublicationStatus,
   normalizeTitleType,
@@ -132,6 +135,7 @@ function parseRows(rawRows: Record<string, unknown>[]): ParsedRow[] {
 export function ImportPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const isAdmin = isOwnerAccount(user);
   const inputRef = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
@@ -262,12 +266,8 @@ export function ImportPage() {
   };
 
   const handleImport = async () => {
-    if (!user) {
-      showToast('Sign in to import titles.', 'error');
-      return;
-    }
-    if (!user.emailVerified) {
-      showToast('Please verify your email address before importing.', 'error');
+    if (!isAdmin || !user) {
+      showToast('Restricted to owner/mod only.', 'error');
       return;
     }
     if (validRows.length === 0) {
@@ -329,6 +329,26 @@ export function ImportPage() {
       setImporting(false);
     }
   };
+
+  if (!isAdmin) {
+    return (
+      <MotionPage className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <EmptyState
+          icon={ShieldCheck}
+          title="Restricted to owner/mod only"
+          description="Only the verified catalog owner account can upload CSV files, import titles, or run bulk catalog backfill tools."
+          actions={
+            <Link
+              to="/browse"
+              className="px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors"
+            >
+              Back to Browse
+            </Link>
+          }
+        />
+      </MotionPage>
+    );
+  }
 
   return (
     <MotionPage className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
