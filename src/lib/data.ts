@@ -28,6 +28,7 @@ import {
   LIBRARY_LAYOUTS,
   LIMITS,
   normalizePublicationStatus,
+  normalizeRelatedTitleRelation,
   normalizeTitleType,
   parseGenres,
   parseTags,
@@ -48,6 +49,7 @@ import {
   type PublicationStatus,
   type RatingRecord,
   type ReadingStatus,
+  type RelatedTitleEntry,
   type ReviewRecord,
   type ReviewReplyRecord,
   type SuggestionKind,
@@ -101,6 +103,29 @@ function mapCharacters(raw: unknown): CharacterEntry[] {
   return out;
 }
 
+function mapRelatedTitles(raw: unknown): RelatedTitleEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: RelatedTitleEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const tid = typeof rec.title_id === 'string' ? rec.title_id.trim() : '';
+    const tname = typeof rec.title_name === 'string' ? rec.title_name.trim() : '';
+    if (!tid || !tname || seen.has(tid)) continue;
+    seen.add(tid);
+    out.push({
+      title_id: tid.slice(0, 128),
+      title_name: tname.slice(0, LIMITS.TITLE_MAX),
+      relation: normalizeRelatedTitleRelation(
+        typeof rec.relation === 'string' ? rec.relation : null,
+      ),
+    });
+    if (out.length >= LIMITS.RELATED_MAX) break;
+  }
+  return out;
+}
+
 function mapTitleDoc(id: string, data: Record<string, unknown>): TitleRecord {
   return {
     id,
@@ -129,6 +154,7 @@ function mapTitleDoc(id: string, data: Record<string, unknown>): TitleRecord {
     related_title_ids: Array.isArray(data.related_title_ids)
       ? data.related_title_ids.filter((r): r is string => typeof r === 'string' && r.length > 0)
       : [],
+    related_titles: mapRelatedTitles(data.related_titles),
     characters: mapCharacters(data.characters),
     readspace_rating_avg:
       typeof data.readspace_rating_avg === 'number' &&
@@ -370,14 +396,28 @@ export async function getTitleTypeCounts(): Promise<Partial<Record<TitleType, nu
 }
 
 export async function listTitlesPage(
-  pageSize = 24,
+  pageSize = 36,
+  cursor: QueryDocumentSnapshot<DocumentData> | null = null,
+): Promise<TitlesPageResult> {
+  return listTitlesSortedPage('newest', pageSize, cursor);
+}
+
+export async function listTitlesSortedPage(
+  sortBy: 'newest' | 'az' | 'popular' = 'newest',
+  pageSize = 36,
   cursor: QueryDocumentSnapshot<DocumentData> | null = null,
 ): Promise<TitlesPageResult> {
   const path = 'titles';
   try {
+    const orderConstraint =
+      sortBy === 'az'
+        ? orderBy('title_lower', 'asc')
+        : sortBy === 'popular'
+          ? orderBy('world_rating', 'desc')
+          : orderBy('created_at', 'desc');
     const constraints = cursor
-      ? [orderBy('created_at', 'desc'), startAfter(cursor), limit(pageSize)]
-      : [orderBy('created_at', 'desc'), limit(pageSize)];
+      ? [orderConstraint, startAfter(cursor), limit(pageSize)]
+      : [orderConstraint, limit(pageSize)];
     const q = query(collection(db, path), ...constraints);
     const snap = await getDocs(q);
     const items = snap.docs.map((d) => mapTitleDoc(d.id, d.data()));
@@ -968,6 +1008,7 @@ export async function updateTitleMetadata(
     genres?: string[];
     tags?: string[];
     related_title_ids?: string[];
+    related_titles?: RelatedTitleEntry[];
     characters?: CharacterEntry[];
     where_to_read?: WhereToReadLink[];
     status?: PublicationStatus | null;
@@ -977,7 +1018,24 @@ export async function updateTitleMetadata(
   const payload: Record<string, unknown> = {};
   if (updates.genres !== undefined) payload.genres = parseGenres(updates.genres);
   if (updates.tags !== undefined) payload.tags = parseTags(updates.tags);
-  if (updates.related_title_ids !== undefined) {
+  if (updates.related_titles !== undefined) {
+    const seen = new Set<string>();
+    const cleanEntries: RelatedTitleEntry[] = [];
+    for (const item of updates.related_titles) {
+      const tid = item.title_id.trim();
+      const tname = item.title_name.trim().slice(0, LIMITS.TITLE_MAX);
+      if (!tid || !tname || tid === titleId || seen.has(tid)) continue;
+      seen.add(tid);
+      cleanEntries.push({
+        title_id: tid.slice(0, 128),
+        title_name: tname,
+        relation: normalizeRelatedTitleRelation(item.relation),
+      });
+      if (cleanEntries.length >= LIMITS.RELATED_MAX) break;
+    }
+    payload.related_titles = cleanEntries;
+    payload.related_title_ids = cleanEntries.map((e) => e.title_id);
+  } else if (updates.related_title_ids !== undefined) {
     payload.related_title_ids = Array.from(new Set(updates.related_title_ids))
       .filter((rid) => rid !== titleId)
       .slice(0, LIMITS.RELATED_MAX);

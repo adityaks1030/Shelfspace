@@ -1,4 +1,5 @@
 import { updateTitleMetadata } from './data';
+import { buildCatalogTitleMatcher } from './whereToReadBackfill';
 import {
   LIMITS,
   sanitizeHttpUrl,
@@ -38,13 +39,7 @@ export async function bulkBackfillCharactersFromCsv(params: {
 }): Promise<CharacterCsvImportResult> {
   const { rows, catalog, onProgress } = params;
 
-  const byLowerTitle = new Map<string, TitleRecord>();
-  for (const item of catalog) {
-    const key = (item.title || '').trim().toLowerCase();
-    if (key && !byLowerTitle.has(key)) {
-      byLowerTitle.set(key, item);
-    }
-  }
+  const matchTitle = buildCatalogTitleMatcher(catalog);
 
   let addedCount = 0;
   let updatedCount = 0;
@@ -82,7 +77,7 @@ export async function bulkBackfillCharactersFromCsv(params: {
       continue;
     }
 
-    const match = byLowerTitle.get(trimmedTitle.toLowerCase());
+    const match = matchTitle(trimmedTitle);
     if (!match) {
       skipped.push({
         rowNumber: row.rowNumber,

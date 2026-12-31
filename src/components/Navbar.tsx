@@ -226,8 +226,8 @@ export function Navbar() {
             >
               <Sparkles className="w-3.5 h-3.5 text-white" />
             </span>
-            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-[#F5F5F7] via-[#E9D5FF] to-[#A78BFA] bg-clip-text text-transparent transition-all duration-200 group-hover:brightness-110">
-              ReadSpace
+            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-[#F5F5F7] via-[#DDD6FE] to-[#FDE68A] bg-clip-text text-transparent transition-all duration-200 group-hover:brightness-110">
+              Shelfspace
             </span>
           </Link>
 
@@ -595,8 +595,8 @@ export function Navbar() {
                   <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#7C3AED] to-indigo-600 border border-[#C4B5FD]/35">
                     <Sparkles className="w-3.5 h-3.5 text-white" />
                   </span>
-                  <span className="text-base font-bold bg-gradient-to-r from-[#F5F5F7] via-[#E9D5FF] to-[#A78BFA] bg-clip-text text-transparent">
-                    ReadSpace
+                  <span className="text-base font-bold bg-gradient-to-r from-[#F5F5F7] via-[#DDD6FE] to-[#FDE68A] bg-clip-text text-transparent">
+                    Shelfspace
                   </span>
                 </Link>
                 <button

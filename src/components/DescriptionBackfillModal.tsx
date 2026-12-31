@@ -59,6 +59,7 @@ export function DescriptionBackfillModal({
   const [filledCount, setFilledCount] = useState(0);
   const [filledMangaDexCount, setFilledMangaDexCount] = useState(0);
   const [filledKitsuCount, setFilledKitsuCount] = useState(0);
+  const [filledAniListCount, setFilledAniListCount] = useState(0);
   const [skipped, setSkipped] = useState<IssueRow[]>([]);
   const [failed, setFailed] = useState<IssueRow[]>([]);
   const [copiedKey, setCopiedKey] = useState<'skipped' | 'failed' | null>(null);
@@ -75,6 +76,7 @@ export function DescriptionBackfillModal({
     setFilledCount(0);
     setFilledMangaDexCount(0);
     setFilledKitsuCount(0);
+    setFilledAniListCount(0);
     setSkipped([]);
     setFailed([]);
     setStatusNote(null);
@@ -133,6 +135,7 @@ export function DescriptionBackfillModal({
     setFilledCount(0);
     setFilledMangaDexCount(0);
     setFilledKitsuCount(0);
+    setFilledAniListCount(0);
     setSkipped([]);
     setFailed([]);
     setRetryNote(null);
@@ -144,6 +147,7 @@ export function DescriptionBackfillModal({
     let localFilled = 0;
     let localMangaDex = 0;
     let localKitsu = 0;
+    let localAniList = 0;
     const localSkipped: IssueRow[] = [];
     const localFailed: IssueRow[] = [];
     const flushMap: Record<string, string> = {};
@@ -155,7 +159,7 @@ export function DescriptionBackfillModal({
 
       const slice = targetQueue.slice(batchIdx * BATCH_SIZE, (batchIdx + 1) * BATCH_SIZE);
       setStatusNote(
-        `Batch ${batchIdx + 1} / ${totalBatches} · querying MangaDex + Kitsu...`,
+        `Batch ${batchIdx + 1} / ${totalBatches} · querying MangaDex + Kitsu + AniList...`,
       );
 
       for (let itemIdx = 0; itemIdx < slice.length; itemIdx++) {
@@ -184,7 +188,10 @@ export function DescriptionBackfillModal({
             const writeRes = await saveTitleDescriptionIfShort(item.id, outcome.description);
             if (writeRes.saved && writeRes.description) {
               localFilled += 1;
-              if (outcome.source === 'kitsu') {
+              if (outcome.source === 'anilist') {
+                localAniList += 1;
+                setFilledAniListCount(localAniList);
+              } else if (outcome.source === 'kitsu') {
                 localKitsu += 1;
                 setFilledKitsuCount(localKitsu);
               } else {
@@ -286,7 +293,7 @@ export function DescriptionBackfillModal({
         if (running) return;
         onClose();
       }}
-      title="Backfill Descriptions (MangaDex + Kitsu)"
+      title="Backfill Descriptions (MangaDex + Kitsu + AniList)"
     >
       <div className="space-y-4">
         <p className="text-xs text-[#9CA3AF] leading-relaxed">
@@ -294,11 +301,11 @@ export function DescriptionBackfillModal({
           empty or shorter than{' '}
           <strong className="text-[#E5E7EB]">{MIN_DESCRIPTION_LENGTH} characters</strong>. Queries{' '}
           <strong className="text-[#E5E7EB]">MangaDex</strong> first for
-          manga/manhwa/manhua/comic, and falls back to{' '}
-          <strong className="text-[#E5E7EB]">Kitsu</strong> (used directly for novels). Strips
-          HTML, saves only descriptions ≥ {MIN_DESCRIPTION_LENGTH} chars, runs in batches of{' '}
-          {BATCH_SIZE} with a {BATCH_DELAY_MS / 1000}s delay, and retries up to 2 times on
-          429/5xx. Never overwrites existing descriptions ≥ {MIN_DESCRIPTION_LENGTH} chars.
+          manga/manhwa/manhua/comic, then <strong className="text-[#E5E7EB]">Kitsu</strong>, then{' '}
+          <strong className="text-[#E5E7EB]">AniList</strong> as the final fallback (Kitsu directly
+          for novels). Strips HTML, saves only descriptions ≥ {MIN_DESCRIPTION_LENGTH} chars, runs
+          in batches of {BATCH_SIZE} with a {BATCH_DELAY_MS / 1000}s delay, and retries up to 2
+          times on 429/5xx. Never overwrites existing descriptions ≥ {MIN_DESCRIPTION_LENGTH} chars.
         </p>
 
         {loadingList ? (
@@ -383,7 +390,8 @@ export function DescriptionBackfillModal({
                     {filledCount} filled
                     {filledCount > 0 && (
                       <span className="text-[11px] text-emerald-200/75 font-normal">
-                        ({filledMangaDexCount} MangaDex · {filledKitsuCount} Kitsu)
+                        ({filledMangaDexCount} MangaDex · {filledKitsuCount} Kitsu ·{' '}
+                        {filledAniListCount} AniList)
                       </span>
                     )}
                   </span>

@@ -129,9 +129,16 @@ export function TitleDetailPage() {
       }
       setTitle(record);
 
+      const combinedRelatedIds = Array.from(
+        new Set([
+          ...(record.related_titles ?? []).map((e) => e.title_id),
+          ...(record.related_title_ids ?? []),
+        ]),
+      ).slice(0, LIMITS.RELATED_MAX);
+
       const [relatedRes, shelvesRes, libEntry, titleAdaptations, isFollowed] = await Promise.all([
-        record.related_title_ids.length > 0
-          ? getTitlesByIds(record.related_title_ids).catch(() => [])
+        combinedRelatedIds.length > 0
+          ? getTitlesByIds(combinedRelatedIds).catch(() => [])
           : Promise.resolve([]),
         record.genres.length > 0
           ? getMoreLikeThisByFormat(record).catch(() => ({
@@ -906,7 +913,12 @@ export function TitleDetailPage() {
                 )}
               </div>
 
-              <WhereToReadSection title={title} />
+              <WhereToReadSection
+                title={title}
+                onLinksUpdated={(nextLinks) =>
+                  setTitle((prev) => (prev ? { ...prev, where_to_read: nextLinks } : prev))
+                }
+              />
 
               {isAdmin && title.status !== 'Hiatus' && title.status !== 'Discontinued' && (
                 <div>
@@ -931,8 +943,16 @@ export function TitleDetailPage() {
           title={title}
           relatedTitles={relatedTitles}
           canEdit={canEditMetadata}
-          onUpdated={(nextIds, nextRecords) => {
-            setTitle((curr) => (curr ? { ...curr, related_title_ids: nextIds } : curr));
+          onUpdated={(nextEntries, nextIds, nextRecords) => {
+            setTitle((curr) =>
+              curr
+                ? {
+                    ...curr,
+                    related_titles: nextEntries,
+                    related_title_ids: nextIds,
+                  }
+                : curr,
+            );
             setRelatedTitles(nextRecords);
           }}
         />

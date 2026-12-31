@@ -63,6 +63,85 @@ export interface CharacterEntry {
   image_url: string | null;
 }
 
+export type RelatedTitleRelation =
+  | 'sequel'
+  | 'prequel'
+  | 'spin-off'
+  | 'adaptation'
+  | 'same-universe'
+  | 'other';
+
+export const RELATED_TITLE_RELATIONS: RelatedTitleRelation[] = [
+  'sequel',
+  'prequel',
+  'spin-off',
+  'adaptation',
+  'same-universe',
+  'other',
+];
+
+export interface RelatedTitleEntry {
+  title_id: string;
+  title_name: string;
+  relation: RelatedTitleRelation;
+}
+
+export function normalizeRelatedTitleRelation(
+  raw: string | null | undefined,
+): RelatedTitleRelation {
+  if (!raw) return 'other';
+  const cleaned = raw.trim().toLowerCase().replace(/[_\s]+/g, '-');
+  const map: Record<string, RelatedTitleRelation> = {
+    sequel: 'sequel',
+    prequel: 'prequel',
+    'spin-off': 'spin-off',
+    spinoff: 'spin-off',
+    'side-story': 'spin-off',
+    sidestory: 'spin-off',
+    adaptation: 'adaptation',
+    adapted: 'adaptation',
+    anime: 'adaptation',
+    'same-universe': 'same-universe',
+    sameuniverse: 'same-universe',
+    universe: 'same-universe',
+    shared: 'same-universe',
+    other: 'other',
+    related: 'other',
+  };
+  return map[cleaned] ?? 'other';
+}
+
+export function getReciprocalRelation(relation: RelatedTitleRelation): RelatedTitleRelation {
+  switch (relation) {
+    case 'sequel':
+      return 'prequel';
+    case 'prequel':
+      return 'sequel';
+    case 'spin-off':
+    case 'adaptation':
+    case 'same-universe':
+    case 'other':
+      return relation;
+  }
+}
+
+export function formatRelatedTitleRelation(relation: RelatedTitleRelation): string {
+  switch (relation) {
+    case 'sequel':
+      return 'Sequel';
+    case 'prequel':
+      return 'Prequel';
+    case 'spin-off':
+      return 'Spin-off';
+    case 'adaptation':
+      return 'Adaptation';
+    case 'same-universe':
+      return 'Same Universe';
+    case 'other':
+      return 'Related';
+  }
+}
+
 export const CANONICAL_GENRES: string[] = [
   'Action',
   'Adventure',
@@ -227,6 +306,7 @@ export interface TitleRecord {
   tags: string[];
   where_to_read: WhereToReadLink[];
   related_title_ids: string[];
+  related_titles: RelatedTitleEntry[];
   characters: CharacterEntry[];
   readspace_rating_avg: number;
   readspace_rating_count: number;
@@ -392,13 +472,16 @@ export interface NewTitleInput {
   world_rating_source?: string | null;
 }
 
+export const OWNER_UID = 'RjSVQRx1QLNERuEzf2AhsSkL4Ri2';
 export const ADMIN_EMAIL = 'lesgo101010@gmail.com';
 
 export function isOwnerAccount(
-  user: { email?: string | null; emailVerified?: boolean } | null | undefined,
+  user: { uid?: string | null; email?: string | null; emailVerified?: boolean } | null | undefined,
 ): boolean {
+  if (!user) return false;
+  if (typeof user.uid === 'string' && user.uid === OWNER_UID) return true;
   return Boolean(
-    user?.emailVerified &&
+    user.emailVerified &&
       typeof user.email === 'string' &&
       user.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase(),
   );

@@ -11,9 +11,11 @@ import {
   FileText,
   Globe2,
   ImagePlus,
+  Link2,
   Loader2,
   Search,
   ShieldCheck,
+  Sparkles,
   Tags,
   Trash2,
   Upload,
@@ -37,6 +39,10 @@ import { ClearAllCoversModal } from '../components/ClearAllCoversModal';
 import { FixTruncatedTitlesModal } from '../components/FixTruncatedTitlesModal';
 import { DescriptionBackfillModal } from '../components/DescriptionBackfillModal';
 import { CharacterCsvModal } from '../components/CharacterCsvModal';
+import { RelatedTitlesCsvModal } from '../components/RelatedTitlesCsvModal';
+import { WhereToReadCsvModal } from '../components/WhereToReadCsvModal';
+import { BulkOfficialLinksModal } from '../components/BulkOfficialLinksModal';
+import { AutoEnrichModal } from '../components/AutoEnrichModal';
 import { CoverImage } from '../components/CoverImage';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -101,6 +107,10 @@ export function ModerationPage() {
   const [fixTruncatedOpen, setFixTruncatedOpen] = useState(false);
   const [descBackfillOpen, setDescBackfillOpen] = useState(false);
   const [characterCsvOpen, setCharacterCsvOpen] = useState(false);
+  const [relatedTitlesCsvOpen, setRelatedTitlesCsvOpen] = useState(false);
+  const [whereToReadCsvOpen, setWhereToReadCsvOpen] = useState(false);
+  const [bulkOfficialLinksOpen, setBulkOfficialLinksOpen] = useState(false);
+  const [autoEnrichOpen, setAutoEnrichOpen] = useState(false);
 
   useEffect(() => {
     if (isAdmin && searchParams.get('importAdaptations') === '1') {
@@ -595,6 +605,14 @@ export function ModerationPage() {
           </button>
           <button
             type="button"
+            onClick={() => setAutoEnrichOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#7C3AED] hover:bg-[#8B5CF6] text-white transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#7C3AED]/30"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Auto-Enrich All Missing
+          </button>
+          <button
+            type="button"
             onClick={() => setCoverBackfillOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1C1A30] hover:bg-[#272342] text-[#E5E2F8] border border-[#7C3AED]/35 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -616,6 +634,30 @@ export function ModerationPage() {
           >
             <Users className="w-3.5 h-3.5 text-[#A78BFA]" />
             Characters Backfill CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setRelatedTitlesCsvOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1C1A30] hover:bg-[#272342] text-[#E5E2F8] border border-[#7C3AED]/35 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Link2 className="w-3.5 h-3.5 text-[#A78BFA]" />
+            Related Titles CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setWhereToReadCsvOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1C1A30] hover:bg-[#272342] text-[#E5E2F8] border border-[#7C3AED]/35 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Link2 className="w-3.5 h-3.5 text-[#A78BFA]" />
+            Where to Read CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setBulkOfficialLinksOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1C1A30] hover:bg-[#272342] text-[#E5E2F8] border border-[#7C3AED]/35 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#A78BFA]" />
+            Bulk Fetch Official Links
           </button>
           <button
             type="button"
@@ -768,6 +810,35 @@ export function ModerationPage() {
 
       {tab === 'backfill' ? (
         <div className="space-y-8">
+          <section className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border border-[#8B5CF6]/45 bg-[#1B1730]/60">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#A78BFA]" />
+                Auto-Enrich All Missing (One-Click Workflow)
+              </h2>
+              <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
+                Runs one combined enrichment pass for titles missing{' '}
+                <strong className="text-[#E5E7EB]">cover_url</strong>,{' '}
+                <strong className="text-[#E5E7EB]">description (&lt; 200 chars)</strong>,{' '}
+                <strong className="text-[#E5E7EB]">world_rating</strong>, or{' '}
+                <strong className="text-[#E5E7EB]">genres</strong> using MangaDex, Kitsu, AniList,
+                MAL/Jikan, and Open Library. Never overwrites existing good data. Includes a{' '}
+                <strong className="text-[#E5E7EB]">Newly Added (7 days) / Missing Everything</strong>{' '}
+                mode.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAutoEnrichOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#7C3AED]/30"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Auto-Enrich All Missing
+              </button>
+            </div>
+          </section>
+
           <section className="rounded-2xl glass-surface p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border border-[#7C3AED]/30">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-[#F5F5F7] inline-flex items-center gap-2">
@@ -834,13 +905,30 @@ export function ModerationPage() {
               </h2>
               <p className="text-xs text-[#9CA3AF] max-w-xl leading-relaxed">
                 Fetch full synopses (≥ 200 chars, HTML stripped) from{' '}
-                <strong className="text-[#E5E7EB]">MangaDex</strong> with{' '}
-                <strong className="text-[#E5E7EB]">Kitsu</strong> fallback (Kitsu directly for
-                novels) without overwriting existing descriptions, or merge cast entries (with
-                descriptions) from a CSV.
+                <strong className="text-[#E5E7EB]">MangaDex</strong>, then{' '}
+                <strong className="text-[#E5E7EB]">Kitsu</strong>, then{' '}
+                <strong className="text-[#E5E7EB]">AniList</strong> (Kitsu directly for novels)
+                without overwriting existing descriptions, or merge cast entries (with descriptions)
+                from a CSV.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBulkOfficialLinksOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Bulk Fetch Official Links
+              </button>
+              <button
+                type="button"
+                onClick={() => setWhereToReadCsvOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Link2 className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Where to Read CSV
+              </button>
               <button
                 type="button"
                 onClick={() => setCharacterCsvOpen(true)}
@@ -848,6 +936,14 @@ export function ModerationPage() {
               >
                 <Users className="w-3.5 h-3.5 text-[#A78BFA]" />
                 Characters Backfill CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setRelatedTitlesCsvOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Link2 className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Related Titles CSV
               </button>
               <button
                 type="button"
@@ -1766,6 +1862,68 @@ export function ModerationPage() {
           setWorldTitles((prev) =>
             prev.map((t) => (updates[t.id] ? { ...t, characters: updates[t.id] } : t)),
           );
+        }}
+      />
+      <RelatedTitlesCsvModal
+        open={relatedTitlesCsvOpen}
+        onClose={() => setRelatedTitlesCsvOpen(false)}
+        onUpdated={(updates) => {
+          setWorldTitles((prev) =>
+            prev.map((t) => (updates[t.id] ? { ...t, ...updates[t.id] } : t)),
+          );
+        }}
+      />
+      <WhereToReadCsvModal
+        open={whereToReadCsvOpen}
+        onClose={() => setWhereToReadCsvOpen(false)}
+        onUpdated={(updates) => {
+          setWorldTitles((prev) =>
+            prev.map((t) => (updates[t.id] ? { ...t, where_to_read: updates[t.id] } : t)),
+          );
+        }}
+      />
+      <BulkOfficialLinksModal
+        open={bulkOfficialLinksOpen}
+        onClose={() => setBulkOfficialLinksOpen(false)}
+        onUpdated={(updates) => {
+          setWorldTitles((prev) =>
+            prev.map((t) => (updates[t.id] ? { ...t, where_to_read: updates[t.id] } : t)),
+          );
+        }}
+      />
+      <AutoEnrichModal
+        open={autoEnrichOpen}
+        onClose={() => setAutoEnrichOpen(false)}
+        onUpdated={(updates) => {
+          setWorldTitles((prev) =>
+            prev.map((t) => (updates[t.id] ? { ...t, ...updates[t.id] } : t)),
+          );
+          setCoverDrafts((prev) => {
+            const next = { ...prev };
+            for (const [id, patch] of Object.entries(updates)) {
+              if (patch.cover_url !== undefined) next[id] = patch.cover_url ?? '';
+            }
+            return next;
+          });
+          setWorldDrafts((prev) => {
+            const next = { ...prev };
+            for (const [id, patch] of Object.entries(updates)) {
+              if (patch.world_rating !== undefined || patch.world_rating_source !== undefined) {
+                const current = next[id] ?? { score: '', source: 'MAL' };
+                next[id] = {
+                  score:
+                    patch.world_rating !== undefined && patch.world_rating !== null
+                      ? String(patch.world_rating)
+                      : current.score,
+                  source:
+                    patch.world_rating_source !== undefined && patch.world_rating_source !== null
+                      ? patch.world_rating_source
+                      : current.source,
+                };
+              }
+            }
+            return next;
+          });
         }}
       />
     </MotionPage>

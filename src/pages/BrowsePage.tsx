@@ -14,7 +14,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
-  Swords,
   Tags,
   Trash2,
   Trophy,
@@ -38,7 +37,7 @@ import {
   listAllRemainingTitles,
   listRatingsByUser,
   listRecentRatings,
-  listTitlesPage,
+  listTitlesSortedPage,
   listTitleStats,
   listTopWorldRatedTitles,
   listUserLibrary,
@@ -65,9 +64,9 @@ import {
   type TitleType,
 } from '../types/readspace';
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 36;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const NEW_ADDITIONS_TYPES = new Set<TitleType>(['manga', 'manhwa', 'manhua', 'comic']);
+const VISUAL_SHELF_TYPES = new Set<TitleType>(['manga', 'manhwa', 'manhua', 'comic']);
 type SortOption = 'newest' | 'popular' | 'az';
 type CoverFilter = 'all' | 'has_cover' | 'missing_cover';
 
@@ -93,7 +92,13 @@ function parseCoverFilter(raw: string | null): CoverFilter {
 }
 
 function hasCoverUrl(item: TitleRecord): boolean {
-  return typeof item.cover_url === 'string' && item.cover_url.trim().length > 0;
+  if (typeof item.cover_url !== 'string') return false;
+  const trimmed = item.cover_url.trim();
+  return trimmed.length > 0 && /^https?:\/\//i.test(trimmed);
+}
+
+function isCoveredNonNovel(item: TitleRecord): boolean {
+  return hasCoverUrl(item) && item.type !== null && VISUAL_SHELF_TYPES.has(item.type);
 }
 
 function hasWorldRating(item: TitleRecord): item is TitleRecord & { world_rating: number } {
@@ -163,10 +168,28 @@ export function BrowsePage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingAll, setLoadingAll] = useState(false);
+  const [loadingSortPage, setLoadingSortPage] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [altSortState, setAltSortState] = useState<{
+    sort: 'az' | 'popular';
+    items: TitleRecord[];
+    hasMore: boolean;
+  } | null>(null);
 
   const cursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const sortCacheRef = useRef<
+    Partial<
+      Record<
+        'az' | 'popular',
+        {
+          items: TitleRecord[];
+          lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+          hasMore: boolean;
+        }
+      >
+    >
+  >({});
   const loadingAllPromiseRef = useRef<Promise<void> | null>(null);
 
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -178,7 +201,17 @@ export function BrowsePage() {
     (coverFilter !== 'all' ? 1 : 0) +
     selectedGenres.length;
   const hasFilters = Boolean(debouncedQuery || activeFilterCount > 0);
-  const needsFullCollection = hasFilters || sortBy !== 'newest';
+  const needsFullCollection = hasFilters;
+  const isUsingAltSortPagination =
+    !hasFilters && !allLoaded && (sortBy === 'az' || sortBy === 'popular');
+  const isDefaultShelfMode = selectedType === null && coverFilter === 'all';
+  const showDiscoveryShelves =
+    !loading &&
+    sortBy === 'newest' &&
+    !debouncedQuery &&
+    !selectedStatus &&
+    selectedGenres.length === 0 &&
+    titles.length > 0;
 
   // Sync filters and sort into URL query params
   useEffect(() => {
@@ -199,6 +232,13 @@ export function BrowsePage() {
     sortBy,
     setSearchParams,
   ]);
+
+  // Prevent non-owner users from accessing the Missing cover admin view via URL query param
+  useEffect(() => {
+    if (!isAdmin && coverFilter === 'missing_cover') {
+      setCoverFilter('all');
+    }
+  }, [isAdmin, coverFilter]);
 
   // Debounce search input by 300ms
   useEffect(() => {
@@ -245,6 +285,8 @@ export function BrowsePage() {
     setLoading(true);
     setLoadError(null);
     cursorRef.current = null;
+    sortCacheRef.current = {};
+    setAltSortState(null);
     setAllLoaded(false);
     setVisibleLimit(PAGE_SIZE);
     try {
@@ -257,16 +299,20 @@ export function BrowsePage() {
         recentRatingRows,
         topWorldRated,
       ] = await Promise.all([
-        getTotalTitlesCount(),
-        getTitlesWithCoverCount(),
-        getTitleTypeCounts().catch(() => ({}) as Partial<Record<TitleType, number>>),
-        listTitlesPage(PAGE_SIZE, null),
+        getTotalTitlesCount().catch(() => null),
+        isAdmin ? getTitlesWithCoverCount() : Promise.resolve<number>(-1),
+        isAdmin
+          ? getTitleTypeCounts().catch(() => ({}) as Partial<Record<TitleType, number>>)
+          : Promise.resolve({} as Partial<Record<TitleType, number>>),
+        listTitlesSortedPage('newest', PAGE_SIZE, null),
         listTitleStats().catch(() => [] as TitleStatsRecord[]),
         listRecentRatings(7).catch(() => [] as RatingRecord[]),
-        listTopWorldRatedTitles(250).catch(() => [] as TitleRecord[]),
+        listTopWorldRatedTitles(PAGE_SIZE).catch(() => [] as TitleRecord[]),
       ]);
       setTotalCount(count);
-      setServerHasCoverCount(withCoverCount >= 0 ? Math.min(count, withCoverCount) : null);
+      setServerHasCoverCount(
+        count !== null && withCoverCount >= 0 ? Math.min(count, withCoverCount) : null,
+      );
       setServerTypeCounts(typeCountMap);
       setTitles(firstPage.items);
       setTitleStats(statsRows);
@@ -276,6 +322,11 @@ export function BrowsePage() {
       if (!firstPage.hasMore) {
         setAllLoaded(true);
         setTotalCount(firstPage.items.length);
+      }
+
+      // Seed the Popular sort cache from the 36-title top world-rated shelf fetch (0 extra reads)
+      if (topWorldRated.length > 0) {
+        setExtraShelfTitles(topWorldRated);
       }
 
       // Quota-efficiently load titles referenced by title_stats or recent ratings if not already fetched
@@ -292,7 +343,7 @@ export function BrowsePage() {
             .filter((r) => !knownIds.has(r.titleId))
             .map((r) => r.titleId),
         ]),
-      ).slice(0, 60);
+      ).slice(0, 24);
       if (missingIds.length > 0) {
         const fetched = await getTitlesByIdsBatch(missingIds).catch(() => [] as TitleRecord[]);
         setExtraShelfTitles(dedupeById([...topWorldRated, ...fetched]));
@@ -306,7 +357,7 @@ export function BrowsePage() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [isAdmin, showToast]);
 
   useEffect(() => {
     void fetchInitialCatalog();
@@ -365,6 +416,36 @@ export function BrowsePage() {
       void ensureAllLoaded();
     }
   }, [loading, needsFullCollection, allLoaded, ensureAllLoaded]);
+
+  // Fetch only 36 titles on demand when switching sort to A–Z or Popular with no filters
+  useEffect(() => {
+    if (loading || hasFilters || allLoaded || (sortBy !== 'az' && sortBy !== 'popular')) {
+      return;
+    }
+    const cached = sortCacheRef.current[sortBy];
+    if (cached) {
+      setAltSortState({ sort: sortBy, items: cached.items, hasMore: cached.hasMore });
+      return;
+    }
+    let active = true;
+    setLoadingSortPage(true);
+    listTitlesSortedPage(sortBy, PAGE_SIZE, null)
+      .then((page) => {
+        if (!active) return;
+        sortCacheRef.current[sortBy] = page;
+        setAltSortState({ sort: sortBy, items: page.items, hasMore: page.hasMore });
+      })
+      .catch((err) => {
+        if (!active) return;
+        showToast(extractFriendlyError(err, 'Could not sort catalog.'), 'error');
+      })
+      .finally(() => {
+        if (active) setLoadingSortPage(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loading, hasFilters, allLoaded, sortBy, showToast]);
 
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
@@ -482,7 +563,9 @@ export function BrowsePage() {
     [activityMap],
   );
 
-  // 4 Distinct Discovery Shelves driven by world rating & real 7-day activity
+  // 4 Distinct Discovery Shelves:
+  // - Default (no Type filter & coverFilter === 'all'): covered non-novel titles only
+  // - Explicit Type filter (including Novel) or explicit Cover filter: respects user's selection
   const shelves = useMemo(() => {
     if (shelfPool.length === 0) {
       return {
@@ -493,14 +576,36 @@ export function BrowsePage() {
       };
     }
 
-    // 1. New Additions = non-novel titles with a cover, sorted by created_at DESC
-    const newAdditionsSorted = shelfPool
-      .filter(
-        (item) =>
-          hasCoverUrl(item) &&
-          item.type !== null &&
-          NEW_ADDITIONS_TYPES.has(item.type),
-      )
+    const matchesExplicitCover = (item: TitleRecord) => {
+      if (coverFilter === 'has_cover') return hasCoverUrl(item);
+      if (coverFilter === 'missing_cover') return !hasCoverUrl(item);
+      return true;
+    };
+
+    const baseShelfPool = shelfPool.filter((item) => {
+      // Explicit cover filter takes priority (e.g. "Missing cover" shows coverless titles everywhere)
+      if (coverFilter !== 'all') {
+        if (!matchesExplicitCover(item)) return false;
+        if (selectedType && item.type !== selectedType) return false;
+        return true;
+      }
+
+      // Explicit Novel type shows novels regardless of cover status
+      if (selectedType === 'novel') {
+        return item.type === 'novel';
+      }
+
+      // Explicit non-novel type shows covered titles of that type by default
+      if (selectedType !== null) {
+        return item.type === selectedType && hasCoverUrl(item);
+      }
+
+      // Default (All): covered non-novel titles only (manga, manhwa, manhua, comic)
+      return isCoveredNonNovel(item);
+    });
+
+    // 1. New Additions = sorted by created_at DESC
+    const newAdditionsSorted = [...baseShelfPool]
       .sort((a, b) => {
         const diff = (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0);
         if (diff !== 0) return diff;
@@ -513,15 +618,21 @@ export function BrowsePage() {
     }));
 
     // 2. Popular All-Time = world_rating DESC, ReadSpace count DESC, avg DESC, library adds DESC
-    const ratedGlobalPool = shelfPool.filter(hasWorldRating);
-    const globalPopularSource = ratedGlobalPool.length >= 10 ? ratedGlobalPool : shelfPool;
+    const ratedGlobalPool = baseShelfPool.filter(hasWorldRating);
+    const globalPopularSource = ratedGlobalPool.length >= 10 ? ratedGlobalPool : baseShelfPool;
     const globalPopularSorted = [...globalPopularSource].sort(comparePopular).slice(0, 10);
     const globalPopularIds = new Set(globalPopularSorted.map((t) => t.id));
 
-    const popularFilteredPool =
-      popularTab === 'all'
-        ? shelfPool
-        : shelfPool.filter((t) => t.type === popularTab);
+    const popularFilteredPool = (() => {
+      if (selectedType !== null) return baseShelfPool;
+      if (popularTab === 'all') return baseShelfPool;
+      // Clicking "Popular Novel" inside the Popular shelf always includes novels regardless of cover status
+      if (popularTab === 'novel') {
+        return shelfPool.filter((t) => t.type === 'novel' && matchesExplicitCover(t));
+      }
+      return baseShelfPool.filter((t) => t.type === popularTab);
+    })();
+
     const ratedPopularFilteredPool = popularFilteredPool.filter(hasWorldRating);
     const popularSource =
       ratedPopularFilteredPool.length >= 10 ? ratedPopularFilteredPool : popularFilteredPool;
@@ -545,7 +656,7 @@ export function BrowsePage() {
     });
 
     // 3. Trending Now = titles with ratings OR library adds in the last 7 days
-    const trendingSorted = shelfPool
+    const trendingSorted = baseShelfPool
       .map((t) => {
         const adds7d = activityMap.get(t.id)?.recentAdds ?? 0;
         const ratings7d = recentRatingsCountMap.get(t.id) ?? 0;
@@ -569,7 +680,7 @@ export function BrowsePage() {
     });
 
     // 4. Hidden Gems = world_rating >= 8.0 AND readspace_rating_count <= 10 AND total adds <= 10, excluding Popular
-    const hiddenGemsSorted = shelfPool
+    const hiddenGemsSorted = baseShelfPool
       .filter((t) => {
         if (globalPopularIds.has(t.id)) return false;
         if (!hasWorldRating(t) || t.world_rating < 8.0) return false;
@@ -595,21 +706,30 @@ export function BrowsePage() {
     }));
 
     return { newAdditions, trending, popular, hiddenGems };
-  }, [titles, shelfPool, activityMap, recentRatingsCountMap, popularTab, comparePopular]);
+  }, [
+    shelfPool,
+    selectedType,
+    coverFilter,
+    activityMap,
+    recentRatingsCountMap,
+    popularTab,
+    comparePopular,
+  ]);
 
   const personalizedRecs = useMemo(() => {
     if (!user || libraryEntries.length === 0 || shelfPool.length === 0) {
       return { forYou: [], becauseYouRead: [] };
     }
+    const recsPool = isDefaultShelfMode ? shelfPool.filter(isCoveredNonNovel) : shelfPool;
     return buildPersonalizedRecommendations({
-      catalog: shelfPool,
+      catalog: recsPool,
       libraryEntries,
       userRatings,
       communityRatings,
       userId: user.uid,
       limitCount: 10,
     });
-  }, [user, libraryEntries, shelfPool, userRatings, communityRatings]);
+  }, [user, libraryEntries, shelfPool, isDefaultShelfMode, userRatings, communityRatings]);
 
   const scrollToCatalog = () => {
     catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -626,6 +746,30 @@ export function BrowsePage() {
 
   const handleLoadMore = async () => {
     const nextLimit = visibleLimit + PAGE_SIZE;
+
+    if (isUsingAltSortPagination && (sortBy === 'az' || sortBy === 'popular')) {
+      const current = sortCacheRef.current[sortBy];
+      if (!current) return;
+      if (nextLimit <= current.items.length || !current.hasMore) {
+        setVisibleLimit(nextLimit);
+        return;
+      }
+      setLoadingMore(true);
+      try {
+        const page = await listTitlesSortedPage(sortBy, PAGE_SIZE, current.lastDoc);
+        const merged = dedupeById([...current.items, ...page.items]);
+        const nextEntry = { items: merged, lastDoc: page.lastDoc, hasMore: page.hasMore };
+        sortCacheRef.current[sortBy] = nextEntry;
+        setAltSortState({ sort: sortBy, items: merged, hasMore: page.hasMore });
+        setVisibleLimit(nextLimit);
+      } catch (err) {
+        showToast(extractFriendlyError(err, 'Could not load more titles.'), 'error');
+      } finally {
+        setLoadingMore(false);
+      }
+      return;
+    }
+
     if (needsFullCollection || allLoaded || nextLimit <= titles.length) {
       setVisibleLimit(nextLimit);
       return;
@@ -633,7 +777,7 @@ export function BrowsePage() {
 
     setLoadingMore(true);
     try {
-      const page = await listTitlesPage(PAGE_SIZE, cursorRef.current);
+      const page = await listTitlesSortedPage('newest', PAGE_SIZE, cursorRef.current);
       cursorRef.current = page.lastDoc;
       setTitles((prev) => dedupeById([...prev, ...page.items]));
       setHasMore(page.hasMore);
@@ -705,18 +849,28 @@ export function BrowsePage() {
     });
   }, [nonCoverFilteredTitles, coverFilter, sortBy, comparePopular]);
 
-  const displayedTitles = useMemo(
-    () => filteredAndSortedTitles.slice(0, visibleLimit),
-    [filteredAndSortedTitles, visibleLimit],
-  );
+  const activeAltSort =
+    isUsingAltSortPagination && altSortState?.sort === sortBy ? altSortState : null;
 
-  const canLoadMore = needsFullCollection
-    ? displayedTitles.length < filteredAndSortedTitles.length
-    : hasMore || displayedTitles.length < filteredAndSortedTitles.length;
+  const displayedTitles = useMemo(() => {
+    if (isUsingAltSortPagination) {
+      return (activeAltSort?.items ?? []).slice(0, visibleLimit);
+    }
+    return filteredAndSortedTitles.slice(0, visibleLimit);
+  }, [isUsingAltSortPagination, activeAltSort, filteredAndSortedTitles, visibleLimit]);
+
+  const canLoadMore = isUsingAltSortPagination
+    ? Boolean(
+        activeAltSort &&
+          (activeAltSort.hasMore || displayedTitles.length < activeAltSort.items.length),
+      )
+    : needsFullCollection
+      ? displayedTitles.length < filteredAndSortedTitles.length
+      : hasMore || displayedTitles.length < filteredAndSortedTitles.length;
 
   const effectiveTotal = allLoaded
     ? titles.length
-    : Math.max(totalCount ?? 0, titles.length);
+    : Math.max(totalCount ?? 0, titles.length, activeAltSort?.items.length ?? 0);
 
   const globalCoverSummary = useMemo(() => {
     if (allLoaded) {
@@ -759,6 +913,10 @@ export function BrowsePage() {
 
   const subtitleText = useMemo(() => {
     if (loading) return 'Loading titles...';
+    if (!isAdmin) {
+      if (loadingAll) return 'Searching titles...';
+      return 'Explore manga, manhwa, manhua, novels, and comics';
+    }
     if (loadingAll) {
       return `Scanning all ${effectiveTotal.toLocaleString()} titles...`;
     }
@@ -766,7 +924,7 @@ export function BrowsePage() {
       return `${globalCoverSummary.total.toLocaleString()} titles · ${globalCoverSummary.withCovers.toLocaleString()} with covers · ${globalCoverSummary.missingCovers.toLocaleString()} missing`;
     }
     return `${effectiveTotal.toLocaleString()} unique titles in your catalog`;
-  }, [loading, loadingAll, globalCoverSummary, effectiveTotal]);
+  }, [loading, isAdmin, loadingAll, globalCoverSummary, effectiveTotal]);
 
   const clearFilters = () => {
     setSearchInput('');
@@ -781,7 +939,7 @@ export function BrowsePage() {
   return (
     <MotionPage className="pb-16">
       {/* Hero Discovery Header */}
-      <section className="relative overflow-hidden border-b border-[#7C3AED]/20 bg-gradient-to-br from-[#191136] via-[#0F0C20] to-[#0A0A0F] hero-gradient-shift">
+      <section className="relative overflow-hidden mx-3 sm:mx-4 lg:mx-3 mt-2 rounded-3xl border border-[#8B5CF6]/22 bg-gradient-to-br from-[#191136]/90 via-[#0F0C20]/90 to-[#0A0A0F]/90 shadow-[0_22px_54px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.06)] hero-gradient-shift">
         {/* Animated gradient mesh & radial glow */}
         <div
           aria-hidden="true"
@@ -798,65 +956,60 @@ export function BrowsePage() {
         {/* Subtle radial spotlight behind headline */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(139,92,246,0.16),transparent_55%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(139,92,246,0.18),transparent_55%)]"
         />
 
-        {/* Floating decorative icons (disabled under prefers-reduced-motion) */}
+        {/* Faded anime illustration integrated cleanly into the right side */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-[82%] sm:w-[66%] lg:w-[54%] overflow-hidden [mask-image:linear-gradient(to_right,transparent_0%,rgba(0,0,0,0.42)_34%,rgba(0,0,0,0.92)_74%,rgba(0,0,0,0.85)_100%)] [-webkit-mask-image:linear-gradient(to_right,transparent_0%,rgba(0,0,0,0.42)_34%,rgba(0,0,0,0.92)_74%,rgba(0,0,0,0.85)_100%)]"
+        >
+          <img
+            src="/assets/aistudio/image_5f6941c4.png"
+            alt=""
+            loading="eager"
+            decoding="async"
+            draggable={false}
+            className="h-full w-full object-cover object-[54%_28%] sm:object-[52%_26%] lg:object-[50%_26%] opacity-[0.20] sm:opacity-[0.24] mix-blend-luminosity saturate-[0.7] contrast-[1.08] brightness-[0.88] select-none"
+          />
+          {/* Subtle violet color-integration glaze */}
+          <div className="absolute inset-0 bg-gradient-to-br from-[#3B1D6E]/55 via-[#4C1D95]/32 to-[#120D24]/70 mix-blend-color" />
+          <div className="absolute inset-0 bg-gradient-to-tr from-[#6D28D9]/22 via-transparent to-indigo-500/20 mix-blend-soft-light" />
+        </div>
+
+        {/* Directional readability scrims over artwork so all text & chips remain crisp */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#130D28] via-[#130D28]/68 to-[#130D28]/20 sm:via-[#110C24]/48 sm:to-transparent"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A0A0F]/82 via-transparent to-[#191136]/42"
+        />
+
+        {/* Subtle ambient accent icons placed away from character faces */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden hidden sm:block">
           <motion.div
             animate={
               reducedMotion
                 ? undefined
-                : { y: [0, -10, 0], rotate: [0, 8, 0], opacity: [0.35, 0.55, 0.35] }
-            }
-            transition={{ duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute top-10 right-[16%] text-[#C4B5FD]/40"
-          >
-            <Sparkles className="w-7 h-7" />
-          </motion.div>
-          <motion.div
-            animate={
-              reducedMotion
-                ? undefined
-                : { y: [0, 9, 0], rotate: [0, -7, 0], opacity: [0.28, 0.48, 0.28] }
-            }
-            transition={{ duration: 7.8, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
-            className="absolute top-28 right-[8%] text-orange-400/35"
-          >
-            <Flame className="w-6 h-6" />
-          </motion.div>
-          <motion.div
-            animate={
-              reducedMotion
-                ? undefined
-                : { y: [0, -8, 0], rotate: [0, -10, 0], opacity: [0.24, 0.42, 0.24] }
-            }
-            transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut', delay: 1.2 }}
-            className="absolute bottom-8 right-[24%] text-indigo-300/30"
-          >
-            <Swords className="w-6 h-6" />
-          </motion.div>
-          <motion.div
-            animate={
-              reducedMotion
-                ? undefined
-                : { y: [0, 7, 0], scale: [1, 1.08, 1], opacity: [0.3, 0.5, 0.3] }
+                : { y: [0, 7, 0], scale: [1, 1.08, 1], opacity: [0.25, 0.45, 0.25] }
             }
             transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
-            className="absolute top-8 left-[46%] text-amber-300/30"
+            className="absolute top-8 left-[40%] text-amber-300/28"
           >
-            <Star className="w-5 h-5" />
+            <Star className="w-4 h-4" />
           </motion.div>
           <motion.div
             animate={
               reducedMotion
                 ? undefined
-                : { y: [0, -9, 0], rotate: [0, 6, 0], opacity: [0.22, 0.38, 0.22] }
+                : { y: [0, -8, 0], rotate: [0, 6, 0], opacity: [0.22, 0.38, 0.22] }
             }
-            transition={{ duration: 9.2, repeat: Infinity, ease: 'easeInOut', delay: 1.8 }}
-            className="absolute bottom-10 left-[58%] text-violet-300/25"
+            transition={{ duration: 7.2, repeat: Infinity, ease: 'easeInOut', delay: 1.0 }}
+            className="absolute top-12 left-[48%] text-[#C4B5FD]/30"
           >
-            <BookOpen className="w-6 h-6" />
+            <Sparkles className="w-5 h-5" />
           </motion.div>
         </div>
 
@@ -874,7 +1027,7 @@ export function BrowsePage() {
                   <Flame className="w-3.5 h-3.5 text-orange-400" />
                   <span>Trending</span>
                 </motion.span>
-                {hasFilters && !loading && (
+                {isAdmin && hasFilters && !loading && (
                   <span className="text-xs font-medium text-[#C4B5FD] tabular-nums whitespace-nowrap">
                     {filteredAndSortedTitles.length.toLocaleString()} matching
                   </span>
@@ -941,7 +1094,7 @@ export function BrowsePage() {
                   }`}
                 >
                   <span>{formatTitleType(type)}</span>
-                  {typeof count === 'number' && (
+                  {isAdmin && typeof count === 'number' && (
                     <span
                       className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
                         active
@@ -978,7 +1131,7 @@ export function BrowsePage() {
       </section>
 
       {/* Sleek Sticky Glass Filter Toolbar */}
-      <div className="sticky top-14 md:top-16 z-30 pt-3 pb-2 px-4 sm:px-6 lg:px-8 pointer-events-none">
+      <div className="sticky top-[72px] z-20 pt-3 pb-2 px-4 sm:px-6 lg:px-8 pointer-events-none">
         <div className="max-w-7xl mx-auto pointer-events-auto rounded-2xl glass-elevated border border-[#8B5CF6]/25 px-3.5 sm:px-5 py-3 space-y-3">
           {/* Primary row: Search + Sort + Clear all + Mobile Filters toggle */}
           <div className="flex items-center gap-2.5">
@@ -1119,37 +1272,48 @@ export function BrowsePage() {
                 </span>
                 {(() => {
                   const hasServerCounts =
+                    isAdmin &&
                     !allLoaded &&
                     totalCount !== null &&
                     serverHasCoverCount !== null &&
                     !hasFilters;
-                  const chipAll = allLoaded
-                    ? coverCounts.all
-                    : hasServerCounts
-                      ? totalCount
-                      : null;
-                  const chipHas = allLoaded
-                    ? coverCounts.hasCover
-                    : hasServerCounts
-                      ? serverHasCoverCount
-                      : null;
-                  const chipMissing = allLoaded
-                    ? coverCounts.missingCover
-                    : hasServerCounts
-                      ? Math.max(0, totalCount - serverHasCoverCount)
-                      : null;
-                  return (
-                    [
-                      { key: 'all', label: 'All', count: chipAll, icon: null },
-                      { key: 'has_cover', label: 'Has cover', count: chipHas, icon: ImageIcon },
-                      {
-                        key: 'missing_cover',
-                        label: 'Missing cover',
-                        count: chipMissing,
-                        icon: ImageOff,
-                      },
-                    ] as const
-                  ).map(({ key, label, count, icon: ChipIcon }) => {
+                  const chipAll = !isAdmin
+                    ? null
+                    : allLoaded
+                      ? coverCounts.all
+                      : hasServerCounts
+                        ? totalCount
+                        : null;
+                  const chipHas = !isAdmin
+                    ? null
+                    : allLoaded
+                      ? coverCounts.hasCover
+                      : hasServerCounts
+                        ? serverHasCoverCount
+                        : null;
+                  const chipMissing = !isAdmin
+                    ? null
+                    : allLoaded
+                      ? coverCounts.missingCover
+                      : hasServerCounts
+                        ? Math.max(0, totalCount - serverHasCoverCount)
+                        : null;
+                  const options = isAdmin
+                    ? ([
+                        { key: 'all', label: 'All', count: chipAll, icon: null },
+                        { key: 'has_cover', label: 'Has cover', count: chipHas, icon: ImageIcon },
+                        {
+                          key: 'missing_cover',
+                          label: 'Missing cover',
+                          count: chipMissing,
+                          icon: ImageOff,
+                        },
+                      ] as const)
+                    : ([
+                        { key: 'all', label: 'All', count: null, icon: null },
+                        { key: 'has_cover', label: 'Has cover', count: null, icon: ImageIcon },
+                      ] as const);
+                  return options.map(({ key, label, count, icon: ChipIcon }) => {
                     const active = coverFilter === key;
                     return (
                       <button
@@ -1216,140 +1380,169 @@ export function BrowsePage() {
 
       {/* Main Content Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 sm:pt-9 space-y-12">
-        {/* Horizontal Discovery Shelves (unfiltered view) */}
-        {!loading && !hasFilters && sortBy === 'newest' && titles.length > 0 && (
-          <div className="space-y-11 pb-10 border-b border-[#7C3AED]/15">
-            {shelves.newAdditions.length >= 3 && (
-              <DiscoveryShelf
-                title="New Additions"
-                subtitle="Sorted by created date (newest first)"
-                icon={<Sparkles className="w-4 h-4" />}
-                iconBgClass="bg-violet-500/15 border-violet-400/35 text-violet-300"
-                accentGradient="from-violet-500 via-fuchsia-500 to-transparent"
-                sticker={{
-                  label: '✨ Fresh',
-                  className: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
-                }}
-                items={shelves.newAdditions}
-                actionLabel="View all"
-                onAction={scrollToCatalog}
-              />
-            )}
-            <DiscoveryShelf
-              title="Trending Now"
-              subtitle="Titles with ratings or library adds in the last 7 days"
-              icon={<Flame className="w-4 h-4" />}
-              iconBgClass="bg-orange-500/15 border-orange-400/35 text-orange-300"
-              accentGradient="from-amber-400 via-orange-500 to-rose-500/0"
-              sticker={{
-                label: '🔥 Hot',
-                className: 'bg-orange-500/15 border-orange-400/35 text-orange-200',
-              }}
-              items={shelves.trending}
-              actionLabel="View all"
-              onAction={scrollToCatalog}
-              emptyMessage="Not enough activity yet"
-              emptySubtext="Titles rated or added to libraries over the past 7 days will appear here."
-            />
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-surface overflow-x-auto max-w-full no-scrollbar">
-                  {(
-                    [
-                      ['all', 'All Popular'],
-                      ['manga', 'Popular Manga'],
-                      ['manhwa', 'Popular Manhwa'],
-                      ['novel', 'Popular Novel'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setPopularTab(key)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        popularTab === key
-                          ? 'bg-[#7C3AED] text-white'
-                          : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <DiscoveryShelf
-                title={
-                  popularTab === 'all'
-                    ? 'Popular All-Time'
-                    : popularTab === 'manga'
-                      ? 'Popular Manga'
-                      : popularTab === 'manhwa'
-                        ? 'Popular Manhwa'
-                        : 'Popular Novel'
-                }
-                subtitle="Sorted by world rating, then ReadSpace rating count, average, and library adds"
-                icon={<Trophy className="w-4 h-4" />}
-                iconBgClass="bg-amber-500/15 border-amber-400/35 text-amber-300"
-                accentGradient="from-sky-400 via-indigo-500 to-transparent"
-                sticker={{
-                  label: '⭐ All-Time',
-                  className: 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200',
-                }}
-                items={shelves.popular}
-                emptyMessage="No matching titles in this format yet"
-                actionLabel="View all"
-                onAction={() => {
-                  setSortBy('popular');
-                  scrollToCatalog();
-                }}
-              />
-            </div>
-            <DiscoveryShelf
-              title="Hidden Gems"
-              subtitle="World rating ≥ 8.0 with ≤ 10 ratings and ≤ 10 adds, excluding Popular"
-              icon={<Gem className="w-4 h-4" />}
-              iconBgClass="bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
-              accentGradient="from-emerald-400 via-teal-500 to-transparent"
-              sticker={{
-                label: '💎 Gems',
-                className: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
-              }}
-              items={shelves.hiddenGems}
-              actionLabel="View all"
-              onAction={scrollToCatalog}
-              emptyMessage="No hidden gems yet"
-              emptySubtext="Titles with a world rating of 8.0+ and few or no community ratings appear here once outside Popular."
-            />
-            {user && personalizedRecs.forYou.length > 0 && (
-              <DiscoveryShelf
-                title="Recommended for You"
-                subtitle="Matched to your favorite genres, formats, and similar readers — excluding titles in your library"
-                icon={<Sparkles className="w-4 h-4" />}
-                iconBgClass="bg-fuchsia-500/15 border-fuchsia-400/35 text-fuchsia-300"
-                accentGradient="from-fuchsia-400 via-violet-500 to-transparent"
-                items={personalizedRecs.forYou.map((r) => ({
-                  item: r.title,
-                  reason: r.reason,
-                }))}
-              />
-            )}
-            {user &&
-              personalizedRecs.becauseYouRead.map((shelf) => (
+        {/* Horizontal Discovery Shelves */}
+        {showDiscoveryShelves && (() => {
+          const minItems = isDefaultShelfMode ? 3 : 1;
+          const popularMinItems =
+            selectedType === null && popularTab === 'novel' ? 1 : minItems;
+          const showNew = shelves.newAdditions.length >= minItems;
+          const showTrending = shelves.trending.length >= minItems;
+          const showPopular = shelves.popular.length >= popularMinItems;
+          const showPopularTabBar = selectedType === null;
+          const showGems = shelves.hiddenGems.length >= minItems;
+          const showForYou = Boolean(user && personalizedRecs.forYou.length > 0);
+          const showBecause = Boolean(user && personalizedRecs.becauseYouRead.length > 0);
+          const anyShelfVisible =
+            showNew || showTrending || showPopular || showPopularTabBar || showGems || showForYou || showBecause;
+          if (!anyShelfVisible) return null;
+
+          return (
+            <div className="space-y-11 pb-10 border-b border-[#7C3AED]/15">
+              {showNew && (
                 <DiscoveryShelf
-                  key={shelf.source.id}
-                  title={`Because you read ${shelf.source.title}`}
-                  subtitle="Ranked by shared genres, format, and rating proximity"
-                  icon={<BookOpen className="w-4 h-4" />}
-                  iconBgClass="bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
-                  accentGradient="from-indigo-400 via-violet-500 to-transparent"
-                  items={shelf.recommendations.map((r) => ({
+                  title="New Additions"
+                  subtitle={
+                    coverFilter === 'missing_cover'
+                      ? 'Titles missing cover art (newest first)'
+                      : selectedType === 'novel'
+                        ? 'Newest novels in the catalog'
+                        : 'Newest titles with covers'
+                  }
+                  icon={<Sparkles className="w-4 h-4" />}
+                  iconBgClass="bg-violet-500/15 border-violet-400/35 text-violet-300"
+                  accentGradient="from-violet-500 via-fuchsia-500 to-transparent"
+                  sticker={{
+                    label: '✨ Fresh',
+                    className: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
+                  }}
+                  items={shelves.newAdditions}
+                  actionLabel="View all"
+                  onAction={scrollToCatalog}
+                />
+              )}
+              {showTrending && (
+                <DiscoveryShelf
+                  title="Trending Now"
+                  subtitle="Titles with ratings or library adds in the last 7 days"
+                  icon={<Flame className="w-4 h-4" />}
+                  iconBgClass="bg-orange-500/15 border-orange-400/35 text-orange-300"
+                  accentGradient="from-amber-400 via-orange-500 to-rose-500/0"
+                  sticker={{
+                    label: '🔥 Hot',
+                    className: 'bg-orange-500/15 border-orange-400/35 text-orange-200',
+                  }}
+                  items={shelves.trending}
+                  actionLabel="View all"
+                  onAction={scrollToCatalog}
+                />
+              )}
+              {(showPopular || showPopularTabBar) && (
+                <div className="space-y-4">
+                  {showPopularTabBar && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-surface overflow-x-auto max-w-full no-scrollbar">
+                        {(
+                          [
+                            ['all', 'All Popular'],
+                            ['manga', 'Popular Manga'],
+                            ['manhwa', 'Popular Manhwa'],
+                            ['novel', 'Popular Novel'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setPopularTab(key)}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              popularTab === key
+                                ? 'bg-[#7C3AED] text-white'
+                                : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {showPopular && (
+                    <DiscoveryShelf
+                      title={
+                        selectedType !== null
+                          ? `Popular ${formatTitleType(selectedType)}`
+                          : popularTab === 'all'
+                            ? 'Popular All-Time'
+                            : popularTab === 'manga'
+                              ? 'Popular Manga'
+                              : popularTab === 'manhwa'
+                                ? 'Popular Manhwa'
+                                : 'Popular Novel'
+                      }
+                      subtitle="Sorted by world rating, then ReadSpace rating count, average, and library adds"
+                      icon={<Trophy className="w-4 h-4" />}
+                      iconBgClass="bg-amber-500/15 border-amber-400/35 text-amber-300"
+                      accentGradient="from-sky-400 via-indigo-500 to-transparent"
+                      sticker={{
+                        label: '⭐ All-Time',
+                        className: 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200',
+                      }}
+                      items={shelves.popular}
+                      actionLabel="View all"
+                      onAction={() => {
+                        setSortBy('popular');
+                        scrollToCatalog();
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              {showGems && (
+                <DiscoveryShelf
+                  title="Hidden Gems"
+                  subtitle="World rating ≥ 8.0 with ≤ 10 ratings and ≤ 10 adds, excluding Popular"
+                  icon={<Gem className="w-4 h-4" />}
+                  iconBgClass="bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                  accentGradient="from-emerald-400 via-teal-500 to-transparent"
+                  sticker={{
+                    label: '💎 Gems',
+                    className: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
+                  }}
+                  items={shelves.hiddenGems}
+                  actionLabel="View all"
+                  onAction={scrollToCatalog}
+                />
+              )}
+              {showForYou && (
+                <DiscoveryShelf
+                  title="Recommended for You"
+                  subtitle="Matched to your favorite genres, formats, and similar readers — excluding titles in your library"
+                  icon={<Sparkles className="w-4 h-4" />}
+                  iconBgClass="bg-fuchsia-500/15 border-fuchsia-400/35 text-fuchsia-300"
+                  accentGradient="from-fuchsia-400 via-violet-500 to-transparent"
+                  items={personalizedRecs.forYou.map((r) => ({
                     item: r.title,
                     reason: r.reason,
                   }))}
                 />
-              ))}
-          </div>
-        )}
+              )}
+              {showBecause &&
+                personalizedRecs.becauseYouRead.map((shelf) => (
+                  <DiscoveryShelf
+                    key={shelf.source.id}
+                    title={`Because you read ${shelf.source.title}`}
+                    subtitle="Ranked by shared genres, format, and rating proximity"
+                    icon={<BookOpen className="w-4 h-4" />}
+                    iconBgClass="bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
+                    accentGradient="from-indigo-400 via-violet-500 to-transparent"
+                    items={shelf.recommendations.map((r) => ({
+                      item: r.title,
+                      reason: r.reason,
+                    }))}
+                  />
+                ))}
+            </div>
+          );
+        })()}
 
         {/* Main Catalog Grid */}
         <div ref={catalogRef} className="scroll-mt-48 md:scroll-mt-56 space-y-5">
@@ -1374,12 +1567,12 @@ export function BrowsePage() {
                 </button>
               }
             />
-          ) : loadingAll && displayedTitles.length === 0 ? (
+          ) : (loadingAll || loadingSortPage) && displayedTitles.length === 0 ? (
             <div className="flex items-center justify-center py-20 text-sm text-[#9CA3AF] gap-2.5">
               <Loader2 className="w-4 h-4 animate-spin text-[#8B5CF6]" />
-              Loading full catalog...
+              {loadingSortPage ? 'Sorting titles...' : 'Loading matching titles...'}
             </div>
-          ) : filteredAndSortedTitles.length === 0 && !loadingAll ? (
+          ) : !loadingSortPage && displayedTitles.length === 0 && !loadingAll ? (
             hasFilters ? (
               <EmptyState
                 icon={Search}
@@ -1431,7 +1624,11 @@ export function BrowsePage() {
             <>
               <SectionHeader
                 title={hasFilters ? 'Filtered Results' : 'All Titles'}
-                subtitle={`Showing ${displayedTitles.length.toLocaleString()} of ${(hasFilters ? filteredAndSortedTitles.length : effectiveTotal).toLocaleString()} titles`}
+                subtitle={
+                  hasFilters
+                    ? `Showing ${displayedTitles.length.toLocaleString()} of ${filteredAndSortedTitles.length.toLocaleString()}`
+                    : `Showing ${displayedTitles.length.toLocaleString()} of ${effectiveTotal.toLocaleString()}`
+                }
               />
 
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
@@ -1456,49 +1653,57 @@ export function BrowsePage() {
                 ))}
               </div>
 
-              {loadingAll && (
+              {(loadingAll || loadingSortPage) && (
                 <div className="mt-6 flex items-center justify-center gap-2 text-xs text-[#9CA3AF]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#8B5CF6]" />
-                  Scanning full collection...
+                  {loadingSortPage ? 'Loading sorted page...' : 'Scanning catalog for matches...'}
                 </div>
               )}
 
-              {canLoadMore && (
-                <div className="pt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadMore()}
-                    disabled={loadingMore}
-                    className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-[#7C3AED]/20"
-                  >
-                    {loadingMore ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Loading...
-                      </>
-                    ) : (
-                      `Load More (${PAGE_SIZE})`
-                    )}
-                  </button>
+              <div className="pt-6 flex flex-col items-center gap-3">
+                <p className="text-xs text-[#8C90A4] tabular-nums">
+                  {hasFilters
+                    ? `Showing ${displayedTitles.length.toLocaleString()} of ${filteredAndSortedTitles.length.toLocaleString()}`
+                    : `Showing ${displayedTitles.length.toLocaleString()} of ${effectiveTotal.toLocaleString()}`}
+                </p>
 
-                  {!allLoaded && !needsFullCollection && (
+                {canLoadMore && (
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => {
-                        void ensureAllLoaded().then(() =>
-                          setVisibleLimit(Number.MAX_SAFE_INTEGER),
-                        );
-                      }}
-                      disabled={loadingAll || loadingMore}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                      onClick={() => void handleLoadMore()}
+                      disabled={loadingMore || loadingSortPage}
+                      className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-[#7C3AED]/20"
                     >
-                      {loadingAll
-                        ? 'Loading all...'
-                        : `Show All (${effectiveTotal.toLocaleString()})`}
+                      {loadingMore ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Loading...
+                        </>
+                      ) : (
+                        'Load More'
+                      )}
                     </button>
-                  )}
-                </div>
-              )}
+
+                    {isAdmin && !allLoaded && !needsFullCollection && !isUsingAltSortPagination && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void ensureAllLoaded().then(() =>
+                            setVisibleLimit(Number.MAX_SAFE_INTEGER),
+                          );
+                        }}
+                        disabled={loadingAll || loadingMore}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {loadingAll
+                          ? 'Loading all...'
+                          : `Show All (${effectiveTotal.toLocaleString()})`}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>

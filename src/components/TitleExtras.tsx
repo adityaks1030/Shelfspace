@@ -5,8 +5,12 @@ import {
   ChevronRight,
   ExternalLink,
   Link2,
+  Loader2,
+  Pencil,
   Plus,
   Search,
+  Sparkles,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -16,24 +20,38 @@ import { CornerStatusBadge, TypeBadge } from './Badges';
 import { SectionHeader } from './SectionHeader';
 import {
   createTitleSuggestion,
+  getTitleById,
   listAllRemainingTitles,
   updateTitleMetadata,
 } from '../lib/data';
+import { getEffectiveRelatedEntries } from '../lib/relatedTitlesBackfill';
 import { extractFriendlyError } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
+  fetchOfficialWhereToReadLinks,
+  mergeWhereToReadLinks,
+  type OfficialLinkSuggestion,
+} from '../lib/whereToReadBackfill';
+import {
   CANONICAL_GENRES,
+  formatRelatedTitleRelation,
   getInitials,
+  getReciprocalRelation,
   isOwnerAccount,
   LIMITS,
   normalizeGenreList,
+  normalizeRelatedTitleRelation,
   PUBLICATION_STATUSES,
+  RELATED_TITLE_RELATIONS,
   sanitizeHttpUrl,
   type CharacterEntry,
   type PublicationStatus,
+  type RelatedTitleEntry,
+  type RelatedTitleRelation,
   type SuggestionKind,
   type TitleRecord,
+  type WhereToReadLink,
 } from '../types/readspace';
 
 interface SuggestUpdateModalProps {
@@ -282,9 +300,10 @@ export function SuggestUpdateModal({
 
 interface WhereToReadProps {
   title: TitleRecord;
+  onLinksUpdated?: (nextLinks: WhereToReadLink[]) => void;
 }
 
-export function WhereToReadSection({ title }: WhereToReadProps) {
+export function WhereToReadSection({ title, onLinksUpdated }: WhereToReadProps) {
   const { user } = useAuth();
   const { showToast } = useToast();
   const isAdmin = isOwnerAccount(user);
@@ -294,6 +313,54 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
   const [url, setUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [suggestedOfficial, setSuggestedOfficial] = useState<OfficialLinkSuggestion[]>([]);
+
+  const safeLinks = title.where_to_read
+    .map((link) => {
+      const cleanUrl = sanitizeHttpUrl(link.url);
+      return cleanUrl ? { label: link.label, url: cleanUrl } : null;
+    })
+    .filter((l): l is { label: string; url: string } => Boolean(l));
+
+  const handleToggleForm = () => {
+    if (!user) {
+      showToast('Please sign in to suggest a reading link.', 'info');
+      return;
+    }
+    setFormOpen((prev) => !prev);
+  };
+
+  const handleFindOfficialLinks = async () => {
+    if (lookingUp) return;
+    setLookingUp(true);
+    try {
+      const found = await fetchOfficialWhereToReadLinks(title.title, title.type);
+      if (found.length === 0) {
+        showToast('No official reading links found for this title.', 'info');
+        return;
+      }
+
+      if (isAdmin) {
+        const { merged, added } = mergeWhereToReadLinks(title.where_to_read, found);
+        if (added === 0) {
+          showToast('All official links are already added to this title.', 'info');
+          return;
+        }
+        await updateTitleMetadata(title.id, { where_to_read: merged });
+        onLinksUpdated?.(merged);
+        setSuggestedOfficial([]);
+        showToast(`Added ${added} official link${added === 1 ? '' : 's'} to Where to Read.`);
+      } else {
+        setSuggestedOfficial(found);
+        showToast(`Found ${found.length} official reading link${found.length === 1 ? '' : 's'}.`);
+      }
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not fetch official links.'), 'error');
+    } finally {
+      setLookingUp(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -341,48 +408,71 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
     <section className="rounded-2xl glass-surface p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-[#F5F5F7]">Where to Read</h2>
-        {isAdmin && (
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => setFormOpen((prev) => !prev)}
+            disabled={lookingUp}
+            onClick={() => void handleFindOfficialLinks()}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/35 px-2.5 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-55"
+          >
+            {lookingUp ? (
+              <Loader2 className="w-3 h-3 animate-spin text-[#A78BFA]" />
+            ) : (
+              <Sparkles className="w-3 h-3 text-[#A78BFA]" />
+            )}
+            {lookingUp ? 'Finding...' : 'Find Official Links'}
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleForm}
             className="inline-flex items-center gap-1 text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             {formOpen ? 'Close form' : 'Suggest a link'}
           </button>
-        )}
+        </div>
       </div>
 
-      {title.where_to_read.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {title.where_to_read.map((link) => {
+      {safeLinks.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {safeLinks.map((link) => {
             const lower = `${link.label} ${link.url}`.toLowerCase();
-            let badgeLabel = 'Official';
-            let badgeStyle = 'bg-[#1C1A30] text-[#C4B5FD] border-[#7C3AED]/30';
+            let pillStyle =
+              'bg-[#1C1A30]/90 hover:bg-[#272342] text-[#E5E2F8] border-[#7C3AED]/35 hover:border-[#A78BFA]/70';
+            let dotColor = 'bg-[#A78BFA]';
+
             if (lower.includes('mangaplus') || lower.includes('manga plus') || lower.includes('shueisha')) {
-              badgeLabel = 'MANGA Plus';
-              badgeStyle = 'bg-rose-500/15 text-rose-200 border-rose-400/35';
+              pillStyle =
+                'bg-rose-500/12 hover:bg-rose-500/22 text-rose-100 border-rose-400/35 hover:border-rose-300/70';
+              dotColor = 'bg-rose-400';
             } else if (lower.includes('viz')) {
-              badgeLabel = 'VIZ';
-              badgeStyle = 'bg-red-500/15 text-red-200 border-red-400/35';
+              pillStyle =
+                'bg-red-500/12 hover:bg-red-500/22 text-red-100 border-red-400/35 hover:border-red-300/70';
+              dotColor = 'bg-red-400';
             } else if (lower.includes('webtoon')) {
-              badgeLabel = 'WEBTOON';
-              badgeStyle = 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35';
-            } else if (lower.includes('bookwalker')) {
-              badgeLabel = 'BookWalker';
-              badgeStyle = 'bg-sky-500/15 text-sky-200 border-sky-400/35';
+              pillStyle =
+                'bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-100 border-emerald-400/35 hover:border-emerald-300/70';
+              dotColor = 'bg-emerald-400';
             } else if (lower.includes('tapas')) {
-              badgeLabel = 'Tapas';
-              badgeStyle = 'bg-amber-500/15 text-amber-200 border-amber-400/35';
+              pillStyle =
+                'bg-amber-500/12 hover:bg-amber-500/22 text-amber-100 border-amber-400/35 hover:border-amber-300/70';
+              dotColor = 'bg-amber-400';
+            } else if (lower.includes('bookwalker')) {
+              pillStyle =
+                'bg-sky-500/12 hover:bg-sky-500/22 text-sky-100 border-sky-400/35 hover:border-sky-300/70';
+              dotColor = 'bg-sky-400';
             } else if (lower.includes('crunchyroll')) {
-              badgeLabel = 'Crunchyroll';
-              badgeStyle = 'bg-orange-500/15 text-orange-200 border-orange-400/35';
+              pillStyle =
+                'bg-orange-500/12 hover:bg-orange-500/22 text-orange-100 border-orange-400/35 hover:border-orange-300/70';
+              dotColor = 'bg-orange-400';
             } else if (lower.includes('k-manga') || lower.includes('kmanga') || lower.includes('kodansha')) {
-              badgeLabel = 'Kodansha';
-              badgeStyle = 'bg-indigo-500/15 text-indigo-200 border-indigo-400/35';
+              pillStyle =
+                'bg-indigo-500/12 hover:bg-indigo-500/22 text-indigo-100 border-indigo-400/35 hover:border-indigo-300/70';
+              dotColor = 'bg-indigo-400';
             } else if (lower.includes('j-novel') || lower.includes('yenpress') || lower.includes('yen press')) {
-              badgeLabel = 'Publisher';
-              badgeStyle = 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35';
+              pillStyle =
+                'bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-100 border-cyan-400/35 hover:border-cyan-300/70';
+              dotColor = 'bg-cyan-400';
             }
 
             let hostname = '';
@@ -398,22 +488,12 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group flex items-center justify-between gap-3 px-4 py-3 text-xs font-medium text-[#F5F5F7] bg-[#0A0A0F]/80 hover:bg-[#1B1B2E] border border-[#7C3AED]/25 hover:border-[#8B5CF6]/65 rounded-xl transition-colors"
+                title={hostname ? `${link.label} (${hostname})` : link.label}
+                className={`group inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-full border transition-all duration-150 ${pillStyle}`}
               >
-                <div className="min-w-0 flex items-center gap-2.5">
-                  <span
-                    className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border shrink-0 ${badgeStyle}`}
-                  >
-                    {badgeLabel}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#F5F5F7] truncate">{link.label}</p>
-                    {hostname && (
-                      <p className="text-[10px] text-[#9CA3AF] truncate">{hostname}</p>
-                    )}
-                  </div>
-                </div>
-                <ExternalLink className="w-3.5 h-3.5 text-[#A78BFA] group-hover:text-white shrink-0 transition-colors" />
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                <span className="truncate max-w-[180px]">{link.label}</span>
+                <ExternalLink className="w-3 h-3 opacity-75 group-hover:opacity-100 shrink-0 transition-opacity" />
               </a>
             );
           })}
@@ -421,10 +501,10 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
       ) : (
         <div className="rounded-xl bg-[#0A0A0F]/65 border border-[#26263A]/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-[#9CA3AF]">No official links yet.</p>
-          {isAdmin && !formOpen && (
+          {!formOpen && (
             <button
               type="button"
-              onClick={() => setFormOpen(true)}
+              onClick={handleToggleForm}
               className="text-xs font-medium text-[#A78BFA] hover:text-[#C4B5FD] transition-colors cursor-pointer"
             >
               Suggest a link
@@ -433,14 +513,51 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
         </div>
       )}
 
-      {isAdmin && formOpen && (
+      {!isAdmin && suggestedOfficial.length > 0 && (
+        <div className="rounded-xl bg-[#0A0A0F]/75 border border-[#7C3AED]/25 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-medium text-[#C4B5FD]">
+              Official links found for &ldquo;{title.title}&rdquo;:
+            </p>
+            <button
+              type="button"
+              onClick={() => setSuggestedOfficial([])}
+              className="text-[11px] text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {suggestedOfficial.map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border bg-[#1C1A30]/90 hover:bg-[#272342] text-[#E5E2F8] border-[#7C3AED]/35 hover:border-[#A78BFA]/70 transition-colors"
+              >
+                <span>{link.label}</span>
+                {link.direct && (
+                  <span className="text-[10px] text-emerald-300/90">Direct</span>
+                )}
+                <ExternalLink className="w-3 h-3 opacity-75 group-hover:opacity-100 shrink-0" />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {user && formOpen && (
         <form
           onSubmit={handleSubmit}
           className="rounded-xl bg-[#0A0A0F]/80 border border-[#26263A] p-4 space-y-3"
         >
+          <p className="text-[11px] text-[#9CA3AF]">
+            Submitted links go to the moderation queue for approval before appearing publicly.
+          </p>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-[#9CA3AF] mr-1">Quick source:</span>
-            {['MANGA Plus', 'VIZ', 'WEBTOON', 'Tapas', 'BookWalker', 'Kodansha'].map(
+            {['MangaPlus', 'Webtoon', 'Viz', 'Tapas', 'BookWalker', 'Kodansha'].map(
               (preset) => (
                 <button
                   key={preset}
@@ -465,7 +582,7 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
               maxLength={LIMITS.SUGGESTION_LABEL_MAX}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Platform name (e.g. WEBTOON, MANGA Plus)"
+              placeholder="Platform name (e.g. Webtoon, MangaPlus)"
               className="w-full rounded-xl bg-[#14141F] border border-[#26263A] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
             />
             <input
@@ -503,11 +620,46 @@ export function WhereToReadSection({ title }: WhereToReadProps) {
   );
 }
 
+function getRelationBadgeClass(relation: RelatedTitleRelation): string {
+  switch (relation) {
+    case 'sequel':
+      return 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200';
+    case 'prequel':
+      return 'bg-sky-500/15 border-sky-400/40 text-sky-200';
+    case 'spin-off':
+      return 'bg-amber-500/15 border-amber-400/40 text-amber-200';
+    case 'adaptation':
+      return 'bg-[#7C3AED]/20 border-[#A78BFA]/45 text-[#DDD6FE]';
+    case 'same-universe':
+      return 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200';
+    case 'other':
+      return 'bg-[#1F1F2E] border-[#32324A] text-[#D1D5DB]';
+  }
+}
+
+function getCharacterRoleBadgeClass(role: string | null): string {
+  const lower = (role ?? '').trim().toLowerCase();
+  if (lower === 'main' || lower === 'protagonist' || lower === 'lead') {
+    return 'bg-[#7C3AED]/20 border-[#A78BFA]/45 text-[#DDD6FE]';
+  }
+  if (lower === 'supporting' || lower === 'secondary') {
+    return 'bg-sky-500/15 border-sky-400/35 text-sky-200';
+  }
+  if (lower === 'antagonist' || lower === 'villain') {
+    return 'bg-rose-500/15 border-rose-400/35 text-rose-200';
+  }
+  return 'bg-[#1F1F2E] border-[#32324A] text-[#D1D5DB]';
+}
+
 interface RelatedTitlesProps {
   title: TitleRecord;
   relatedTitles: TitleRecord[];
   canEdit: boolean;
-  onUpdated: (nextIds: string[], nextRecords: TitleRecord[]) => void;
+  onUpdated: (
+    nextEntries: RelatedTitleEntry[],
+    nextIds: string[],
+    nextRecords: TitleRecord[],
+  ) => void;
 }
 
 export function RelatedTitlesSection({
@@ -517,17 +669,30 @@ export function RelatedTitlesSection({
   onUpdated,
 }: RelatedTitlesProps) {
   const { showToast } = useToast();
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [pool, setPool] = useState<TitleRecord[]>([]);
   const [loadingPool, setLoadingPool] = useState(false);
   const [query, setQuery] = useState('');
+  const [selectedRelation, setSelectedRelation] = useState<RelatedTitleRelation>('adaptation');
+  const [addReciprocal, setAddReciprocal] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [updatingRelId, setUpdatingRelId] = useState<string | null>(null);
+
+  const byId = useMemo(
+    () => new Map<string, TitleRecord>(relatedTitles.map((r) => [r.id, r])),
+    [relatedTitles],
+  );
+
+  const entries = useMemo(
+    () => getEffectiveRelatedEntries(title, byId),
+    [title, byId],
+  );
 
   useEffect(() => {
-    if (!pickerOpen || pool.length > 0) return;
+    if (!modalOpen || pool.length > 0) return;
     let active = true;
     setLoadingPool(true);
-    listAllRemainingTitles(null, 250)
+    listAllRemainingTitles(null, 300)
       .then((res) => {
         if (active) setPool(res.items);
       })
@@ -540,10 +705,10 @@ export function RelatedTitlesSection({
     return () => {
       active = false;
     };
-  }, [pickerOpen, pool.length, showToast]);
+  }, [modalOpen, pool.length, showToast]);
 
   const candidates = useMemo(() => {
-    const linked = new Set(title.related_title_ids);
+    const linked = new Set(entries.map((e) => e.title_id));
     const q = query.trim().toLowerCase();
     return pool
       .filter((t) => t.id !== title.id && !linked.has(t.id))
@@ -551,15 +716,55 @@ export function RelatedTitlesSection({
         (t) => !q || t.title_lower.includes(q) || (t.author_lower?.includes(q) ?? false),
       )
       .slice(0, 14);
-  }, [pool, title.id, title.related_title_ids, query]);
+  }, [pool, title.id, entries, query]);
 
   const handleLink = async (candidate: TitleRecord) => {
-    const nextIds = [...title.related_title_ids, candidate.id].slice(0, LIMITS.RELATED_MAX);
+    if (entries.length >= LIMITS.RELATED_MAX) {
+      showToast(`Maximum ${LIMITS.RELATED_MAX} related titles allowed.`, 'info');
+      return;
+    }
+    const nextEntry: RelatedTitleEntry = {
+      title_id: candidate.id,
+      title_name: candidate.title,
+      relation: selectedRelation,
+    };
+    const nextEntries = [...entries, nextEntry].slice(0, LIMITS.RELATED_MAX);
+    const nextIds = nextEntries.map((e) => e.title_id);
+    const nextRecords = byId.has(candidate.id)
+      ? relatedTitles
+      : [...relatedTitles, candidate];
+
     setSavingId(candidate.id);
     try {
-      await updateTitleMetadata(title.id, { related_title_ids: nextIds });
-      onUpdated(nextIds, [...relatedTitles, candidate]);
-      showToast(`Linked "${candidate.title}".`);
+      await updateTitleMetadata(title.id, { related_titles: nextEntries });
+
+      if (addReciprocal) {
+        const freshTarget = pool.find((t) => t.id === candidate.id) ?? (await getTitleById(candidate.id));
+        if (freshTarget) {
+          const poolMap = new Map<string, TitleRecord>(pool.map((t) => [t.id, t]));
+          const targetEntries = getEffectiveRelatedEntries(freshTarget, poolMap);
+          const recipRelation = getReciprocalRelation(selectedRelation);
+          const existingIdx = targetEntries.findIndex((e) => e.title_id === title.id);
+          const nextTargetEntries = [...targetEntries];
+          if (existingIdx >= 0) {
+            nextTargetEntries[existingIdx] = {
+              title_id: title.id,
+              title_name: title.title,
+              relation: recipRelation,
+            };
+          } else if (nextTargetEntries.length < LIMITS.RELATED_MAX) {
+            nextTargetEntries.push({
+              title_id: title.id,
+              title_name: title.title,
+              relation: recipRelation,
+            });
+          }
+          await updateTitleMetadata(candidate.id, { related_titles: nextTargetEntries });
+        }
+      }
+
+      onUpdated(nextEntries, nextIds, nextRecords);
+      showToast(`Linked "${candidate.title}" (${formatRelatedTitleRelation(selectedRelation)}).`);
     } catch (err) {
       showToast(extractFriendlyError(err, 'Could not link related title.'), 'error');
     } finally {
@@ -567,132 +772,281 @@ export function RelatedTitlesSection({
     }
   };
 
-  const handleUnlink = async (removeId: string) => {
-    const nextIds = title.related_title_ids.filter((id) => id !== removeId);
+  const handleChangeRelation = async (targetId: string, nextRelation: RelatedTitleRelation) => {
+    const nextEntries = entries.map((e) =>
+      e.title_id === targetId ? { ...e, relation: nextRelation } : e,
+    );
+    setUpdatingRelId(targetId);
     try {
-      await updateTitleMetadata(title.id, { related_title_ids: nextIds });
+      await updateTitleMetadata(title.id, { related_titles: nextEntries });
       onUpdated(
-        nextIds,
-        relatedTitles.filter((t) => t.id !== removeId),
+        nextEntries,
+        nextEntries.map((e) => e.title_id),
+        relatedTitles,
       );
-      showToast('Unlinked related title.', 'info');
+      showToast(`Updated relation to ${formatRelatedTitleRelation(nextRelation)}.`);
     } catch (err) {
-      showToast(extractFriendlyError(err, 'Could not unlink title.'), 'error');
+      showToast(extractFriendlyError(err, 'Could not update relation.'), 'error');
+    } finally {
+      setUpdatingRelId(null);
     }
   };
 
-  if (relatedTitles.length === 0 && !canEdit) return null;
+  const handleUnlink = async (removeId: string) => {
+    const nextEntries = entries.filter((e) => e.title_id !== removeId);
+    setUpdatingRelId(removeId);
+    try {
+      await updateTitleMetadata(title.id, { related_titles: nextEntries });
+      onUpdated(
+        nextEntries,
+        nextEntries.map((e) => e.title_id),
+        relatedTitles.filter((t) => t.id !== removeId),
+      );
+      showToast('Removed related title.', 'info');
+    } catch (err) {
+      showToast(extractFriendlyError(err, 'Could not remove related title.'), 'error');
+    } finally {
+      setUpdatingRelId(null);
+    }
+  };
+
+  if (entries.length === 0 && !canEdit) return null;
 
   return (
     <section className="space-y-4">
       <SectionHeader
         title="Related Titles"
-        subtitle="Connected adaptations, spin-offs, or companion works"
+        subtitle="Connected sequels, prequels, spin-offs, and adaptations"
         action={
-          canEdit && title.related_title_ids.length < LIMITS.RELATED_MAX ? (
+          canEdit ? (
             <button
               type="button"
-              onClick={() => setPickerOpen(true)}
+              onClick={() => setModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors cursor-pointer"
             >
               <Link2 className="w-3.5 h-3.5 text-[#A78BFA]" />
-              Link Title
+              Edit Related Titles
             </button>
           ) : undefined
         }
       />
 
-      {relatedTitles.length === 0 ? (
-        <p className="text-xs text-[#6B7280]">No related titles linked yet.</p>
+      {entries.length === 0 ? (
+        <div className="rounded-2xl glass-surface px-5 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <p className="text-sm text-[#9CA3AF]">No related titles linked yet.</p>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer w-fit"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              Edit Related Titles
+            </button>
+          )}
+        </div>
       ) : (
         <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
-          {relatedTitles.map((item) => (
-            <div
-              key={item.id}
-              className="relative w-[152px] sm:w-[172px] shrink-0 snap-start group rounded-2xl glass-surface overflow-hidden hover:border-[#8B5CF6]/55 transition-colors"
-            >
-              <Link to={`/titles/${item.id}`} className="block">
-                <div className="relative overflow-hidden">
-                  <CoverImage
-                    src={item.cover_url}
-                    title={item.title}
-                    author={item.author}
-                    type={item.type}
-                    size="sm"
-                  />
-                  {item.status && (
-                    <div className="absolute top-2 right-2">
-                      <CornerStatusBadge status={item.status} />
+          {entries.map((entry) => {
+            const item = byId.get(entry.title_id);
+            const displayName = item?.title || entry.title_name;
+            return (
+              <div
+                key={entry.title_id}
+                className="relative w-[156px] sm:w-[176px] shrink-0 snap-start group rounded-2xl glass-surface overflow-hidden hover:border-[#8B5CF6]/55 transition-colors"
+              >
+                <Link to={`/titles/${entry.title_id}`} className="block">
+                  <div className="relative overflow-hidden">
+                    <CoverImage
+                      src={item?.cover_url ?? null}
+                      title={displayName}
+                      author={item?.author ?? null}
+                      type={item?.type ?? null}
+                      size="sm"
+                    />
+                    <div className="absolute top-2 left-2 z-10">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide rounded-md border backdrop-blur-sm ${getRelationBadgeClass(entry.relation)}`}
+                      >
+                        {formatRelatedTitleRelation(entry.relation)}
+                      </span>
                     </div>
-                  )}
-                </div>
-                <div className="p-2.5 space-y-1.5">
-                  <p className="text-xs font-semibold text-[#F5F5F7] line-clamp-1">
-                    {item.title}
-                  </p>
-                  <TypeBadge type={item.type} />
-                </div>
-              </Link>
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => void handleUnlink(item.id)}
-                  aria-label={`Unlink ${item.title}`}
-                  className="absolute top-2 left-2 p-1 rounded-full bg-black/75 text-[#F5F5F7] hover:bg-rose-600 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
+                    {item?.status && (
+                      <div className="absolute top-2 right-2">
+                        <CornerStatusBadge status={item.status} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-2.5 space-y-1.5">
+                    <p className="text-xs font-semibold text-[#F5F5F7] line-clamp-1">
+                      {displayName}
+                    </p>
+                    <div className="flex items-center justify-between gap-1.5">
+                      {item?.type ? (
+                        <TypeBadge type={item.type} />
+                      ) : (
+                        <span className="text-[10px] text-[#9CA3AF]">Linked</span>
+                      )}
+                    </div>
+                  </div>
+                </Link>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={updatingRelId === entry.title_id}
+                    onClick={() => void handleUnlink(entry.title_id)}
+                    aria-label={`Remove ${displayName}`}
+                    className="absolute bottom-2.5 right-2.5 p-1 rounded-full bg-black/75 text-[#F5F5F7] hover:bg-rose-600 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer disabled:opacity-50"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
-      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)} title="Link Related Title">
-        <div className="space-y-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search catalog..."
-              className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] pl-9 pr-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-            />
-          </div>
-
-          <div className="max-h-72 overflow-y-auto divide-y divide-[#26263A]/60 rounded-xl border border-[#26263A] bg-[#0A0A0F]">
-            {loadingPool ? (
-              <p className="p-4 text-xs text-[#9CA3AF] text-center">Loading catalog...</p>
-            ) : candidates.length === 0 ? (
-              <p className="p-4 text-xs text-[#6B7280] text-center">
-                No matching titles found.
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Edit Related Titles">
+        <div className="space-y-5">
+          {/* Current Links */}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#D1D5DB] tabular-nums">
+              Current links ({entries.length} / {LIMITS.RELATED_MAX})
+            </p>
+            {entries.length === 0 ? (
+              <p className="text-xs text-[#6B7280] rounded-xl border border-[#26263A] bg-[#0A0A0F]/60 px-3.5 py-3">
+                No titles linked yet. Use the search below to add one.
               </p>
             ) : (
-              candidates.map((cand) => (
-                <div
-                  key={cand.id}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#F5F5F7] truncate">{cand.title}</p>
-                    <p className="text-xs text-[#9CA3AF] truncate">
-                      {cand.type ? `${cand.type} · ` : ''}
-                      {cand.author || 'Unknown author'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={savingId === cand.id}
-                    onClick={() => void handleLink(cand)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-lg transition-colors shrink-0 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Link
-                  </button>
-                </div>
-              ))
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-[#26263A] bg-[#0A0A0F] divide-y divide-[#26263A]/60">
+                {entries.map((entry) => {
+                  const busy = updatingRelId === entry.title_id;
+                  const displayName = byId.get(entry.title_id)?.title || entry.title_name;
+                  return (
+                    <div
+                      key={entry.title_id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <span className="text-xs font-medium text-[#F5F5F7] truncate min-w-0 flex-1">
+                        {displayName}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          aria-label={`Relation for ${displayName}`}
+                          value={entry.relation}
+                          disabled={busy}
+                          onChange={(e) =>
+                            void handleChangeRelation(
+                              entry.title_id,
+                              normalizeRelatedTitleRelation(e.target.value),
+                            )
+                          }
+                          className="rounded-lg bg-[#14141F] border border-[#26263A] px-2 py-1 text-[11px] text-[#E5E2F8] focus:border-[#8B5CF6] focus:outline-none disabled:opacity-50"
+                        >
+                          {RELATED_TITLE_RELATIONS.map((rel) => (
+                            <option key={rel} value={rel}>
+                              {formatRelatedTitleRelation(rel)}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleUnlink(entry.title_id)}
+                          aria-label={`Unlink ${displayName}`}
+                          className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-rose-200 hover:bg-rose-500/15 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
+          </div>
+
+          {/* Add New Link */}
+          <div className="space-y-3 pt-3 border-t border-[#26263A]/80">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#D1D5DB]">Add a related title</p>
+              <select
+                aria-label="Relation type for new link"
+                value={selectedRelation}
+                onChange={(e) =>
+                  setSelectedRelation(normalizeRelatedTitleRelation(e.target.value))
+                }
+                className="rounded-lg bg-[#0A0A0F] border border-[#26263A] px-2.5 py-1.5 text-xs text-[#E5E2F8] focus:border-[#8B5CF6] focus:outline-none"
+              >
+                {RELATED_TITLE_RELATIONS.map((rel) => (
+                  <option key={rel} value={rel}>
+                    {formatRelatedTitleRelation(rel)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] text-[#9CA3AF] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={addReciprocal}
+                onChange={(e) => setAddReciprocal(e.target.checked)}
+                className="rounded border-[#3B3B56] bg-[#0A0A0F] accent-[#7C3AED]"
+              />
+              <span>
+                Also add reciprocal link on target title (reverses sequel ↔ prequel)
+              </span>
+            </label>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search catalog titles..."
+                className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] pl-9 pr-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+              />
+            </div>
+
+            <div className="max-h-56 overflow-y-auto divide-y divide-[#26263A]/60 rounded-xl border border-[#26263A] bg-[#0A0A0F]">
+              {loadingPool ? (
+                <p className="p-4 text-xs text-[#9CA3AF] text-center">Loading catalog...</p>
+              ) : candidates.length === 0 ? (
+                <p className="p-4 text-xs text-[#6B7280] text-center">
+                  No matching titles found.
+                </p>
+              ) : (
+                candidates.map((cand) => (
+                  <div
+                    key={cand.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#F5F5F7] truncate">{cand.title}</p>
+                      <p className="text-xs text-[#9CA3AF] truncate">
+                        {cand.type ? `${cand.type} · ` : ''}
+                        {cand.author || 'Unknown author'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingId === cand.id || entries.length >= LIMITS.RELATED_MAX}
+                      onClick={() => void handleLink(cand)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-50 rounded-lg transition-colors shrink-0 cursor-pointer"
+                    >
+                      {savingId === cand.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5" />
+                      )}
+                      Link
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       </Modal>
@@ -715,8 +1069,10 @@ export function CharacterGallerySection({
   const { showToast } = useToast();
   const railRef = useRef<HTMLDivElement>(null);
 
-  const [modalOpen, setModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [draftChars, setDraftChars] = useState<CharacterEntry[]>([]);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState('Main');
   const [description, setDescription] = useState('');
@@ -729,7 +1085,38 @@ export function CharacterGallerySection({
     railRef.current?.scrollBy({ left: dir * 280, behavior: 'smooth' });
   };
 
-  const handleAdd = async (e: FormEvent) => {
+  const resetForm = () => {
+    setEditingIndex(null);
+    setName('');
+    setRole('Main');
+    setDescription('');
+    setImageUrl('');
+  };
+
+  const openEditModal = () => {
+    setDraftChars(
+      title.characters.map((c) => ({
+        name: c.name,
+        role: c.role ?? null,
+        description: c.description ?? null,
+        image_url: c.image_url ?? null,
+      })),
+    );
+    resetForm();
+    setEditModalOpen(true);
+  };
+
+  const startEditingRow = (index: number) => {
+    const target = draftChars[index];
+    if (!target) return;
+    setEditingIndex(index);
+    setName(target.name);
+    setRole(target.role ?? 'Main');
+    setDescription(target.description ?? '');
+    setImageUrl(target.image_url ?? '');
+  };
+
+  const handleStageCharacter = (e: FormEvent) => {
     e.preventDefault();
     const cleanName = name.trim();
     if (!cleanName) return;
@@ -738,28 +1125,52 @@ export function CharacterGallerySection({
       return;
     }
 
-    const next: CharacterEntry[] = [
-      ...title.characters,
-      {
-        name: cleanName.slice(0, 80),
-        role: role.trim().slice(0, 40) || null,
-        description: description.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
-        image_url: sanitizeHttpUrl(imageUrl),
-      },
-    ].slice(0, LIMITS.CHARACTERS_MAX);
+    const entry: CharacterEntry = {
+      name: cleanName.slice(0, 80),
+      role: role.trim().slice(0, 40) || null,
+      description: description.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
+      image_url: sanitizeHttpUrl(imageUrl),
+    };
 
+    if (editingIndex !== null) {
+      setDraftChars((prev) =>
+        prev.map((item, idx) => (idx === editingIndex ? entry : item)),
+      );
+    } else {
+      if (draftChars.length >= LIMITS.CHARACTERS_MAX) {
+        showToast(`Maximum ${LIMITS.CHARACTERS_MAX} characters allowed.`, 'info');
+        return;
+      }
+      setDraftChars((prev) => [...prev, entry]);
+    }
+    resetForm();
+  };
+
+  const handleRemoveDraft = (index: number) => {
+    setDraftChars((prev) => prev.filter((_, idx) => idx !== index));
+    if (editingIndex === index) {
+      resetForm();
+    } else if (editingIndex !== null && editingIndex > index) {
+      setEditingIndex(editingIndex - 1);
+    }
+  };
+
+  const handleSaveAllCharacters = async () => {
     setSaving(true);
     try {
-      await updateTitleMetadata(title.id, { characters: next });
-      onUpdated(next);
-      setName('');
-      setRole('Main');
-      setDescription('');
-      setImageUrl('');
-      setModalOpen(false);
-      showToast(`Added character "${cleanName}".`);
+      const cleanList = draftChars.slice(0, LIMITS.CHARACTERS_MAX).map((c) => ({
+        name: c.name.trim().slice(0, 80),
+        role: c.role?.trim().slice(0, 40) || null,
+        description: c.description?.trim().slice(0, LIMITS.CHARACTER_DESC_MAX) || null,
+        image_url: sanitizeHttpUrl(c.image_url),
+      }));
+      await updateTitleMetadata(title.id, { characters: cleanList });
+      onUpdated(cleanList);
+      setFailedImages(new Set());
+      setEditModalOpen(false);
+      showToast(`Saved ${cleanList.length} character${cleanList.length === 1 ? '' : 's'}.`);
     } catch (err) {
-      showToast(extractFriendlyError(err, 'Could not add character.'), 'error');
+      showToast(extractFriendlyError(err, 'Could not save characters.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -811,14 +1222,6 @@ export function CharacterGallerySection({
     }
   };
 
-  const openSuggestModal = () => {
-    setName('');
-    setRole('Main');
-    setImageUrl('');
-    setNotes('');
-    setSuggestOpen(true);
-  };
-
   return (
     <section className="space-y-4">
       <SectionHeader
@@ -830,20 +1233,14 @@ export function CharacterGallerySection({
         }
         action={
           <div className="flex items-center gap-2">
-            {canEdit && title.characters.length < LIMITS.CHARACTERS_MAX && (
+            {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  setName('');
-                  setRole('Main');
-                  setDescription('');
-                  setImageUrl('');
-                  setModalOpen(true);
-                }}
+                onClick={openEditModal}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
-                Add Character
+                <Pencil className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Edit Characters
               </button>
             )}
             {title.characters.length > 4 && (
@@ -876,7 +1273,7 @@ export function CharacterGallerySection({
           {canEdit && (
             <button
               type="button"
-              onClick={() => setModalOpen(true)}
+              onClick={openEditModal}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors cursor-pointer w-fit"
             >
               <UserPlus className="w-3.5 h-3.5" />
@@ -896,7 +1293,7 @@ export function CharacterGallerySection({
             return (
               <div
                 key={key}
-                className="w-[148px] sm:w-[164px] shrink-0 snap-start rounded-2xl glass-surface p-3 text-center hover:border-[#8B5CF6]/45 transition-colors flex flex-col"
+                className="w-[156px] sm:w-[176px] shrink-0 snap-start rounded-2xl glass-surface p-3 hover:border-[#8B5CF6]/45 transition-colors flex flex-col"
               >
                 <div
                   className={`aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br ${charTheme.gradient} flex items-center justify-center mb-2.5 border border-white/[0.06]`}
@@ -917,76 +1314,194 @@ export function CharacterGallerySection({
                     </span>
                   )}
                 </div>
-                <p className="text-xs font-medium text-[#F5F5F7] truncate">{char.name}</p>
-                {char.role && (
-                  <p className="text-[11px] text-[#A78BFA]/90 truncate mt-0.5">{char.role}</p>
-                )}
-                {char.description && (
-                  <p
-                    title={char.description}
-                    className="text-[11px] text-[#9CA3AF] leading-snug line-clamp-3 mt-1.5 text-left"
-                  >
-                    {char.description}
+                <div className="space-y-1.5 flex-1 flex flex-col">
+                  <p className="text-xs font-semibold text-[#F5F5F7] truncate text-center">
+                    {char.name}
                   </p>
-                )}
+                  {char.role && (
+                    <div className="flex justify-center">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 text-[10px] font-semibold rounded-md border ${getCharacterRoleBadgeClass(char.role)}`}
+                      >
+                        {char.role}
+                      </span>
+                    </div>
+                  )}
+                  {char.description && (
+                    <p
+                      title={char.description}
+                      className="text-[11px] text-[#9CA3AF] leading-snug line-clamp-3 mt-1 text-left"
+                    >
+                      {char.description}
+                    </p>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Character">
-        <form onSubmit={handleAdd} className="space-y-4">
-          <input
-            type="text"
-            required
-            maxLength={80}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Character name *"
-            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-          />
-          <input
-            type="text"
-            maxLength={40}
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-            placeholder="Role (e.g. Main, Supporting)"
-            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-          />
-          <textarea
-            rows={3}
-            maxLength={LIMITS.CHARACTER_DESC_MAX}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Short character description (optional)"
-            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none resize-y"
-          />
-          <input
-            type="url"
-            maxLength={LIMITS.URL_MAX}
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-            placeholder="Portrait image URL (optional)"
-            className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
-          />
-          <div className="flex justify-end gap-2 pt-1">
+      <Modal
+        open={editModalOpen}
+        onClose={() => {
+          if (!saving) setEditModalOpen(false);
+        }}
+        title="Edit Characters"
+      >
+        <div className="space-y-5">
+          {/* Existing characters list */}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#D1D5DB] tabular-nums">
+              Characters ({draftChars.length} / {LIMITS.CHARACTERS_MAX})
+            </p>
+            {draftChars.length === 0 ? (
+              <p className="text-xs text-[#6B7280] rounded-xl border border-[#26263A] bg-[#0A0A0F]/60 px-3.5 py-3">
+                No characters yet. Add one below and click Save Changes.
+              </p>
+            ) : (
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-[#26263A] bg-[#0A0A0F] divide-y divide-[#26263A]/60">
+                {draftChars.map((char, idx) => (
+                  <div
+                    key={`${char.name}-${idx}`}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 ${
+                      editingIndex === idx ? 'bg-[#7C3AED]/15' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-[#F5F5F7] truncate">
+                          {char.name}
+                        </span>
+                        {char.role && (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded border shrink-0 ${getCharacterRoleBadgeClass(char.role)}`}
+                          >
+                            {char.role}
+                          </span>
+                        )}
+                      </div>
+                      {char.description && (
+                        <p className="text-[11px] text-[#9CA3AF] truncate mt-0.5">
+                          {char.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditingRow(idx)}
+                        aria-label={`Edit ${char.name}`}
+                        className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#F5F5F7] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDraft(idx)}
+                        aria-label={`Remove ${char.name}`}
+                        className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-rose-200 hover:bg-rose-500/15 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Add / Edit Character form */}
+          <form
+            onSubmit={handleStageCharacter}
+            className="space-y-3 pt-3 border-t border-[#26263A]/80"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#D1D5DB]">
+                {editingIndex !== null ? 'Edit character' : 'Add character'}
+              </p>
+              {editingIndex !== null && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="text-[11px] text-[#A78BFA] hover:text-[#C4B5FD] cursor-pointer"
+                >
+                  Cancel edit
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Character name *"
+                className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+              />
+              <input
+                type="text"
+                maxLength={40}
+                list="character-role-presets"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="Role (Main, Supporting)"
+                className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+              />
+              <datalist id="character-role-presets">
+                <option value="Main" />
+                <option value="Supporting" />
+                <option value="Antagonist" />
+              </datalist>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={LIMITS.CHARACTER_DESC_MAX}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Short character description (optional)"
+              className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none resize-y"
+            />
+            <input
+              type="url"
+              maxLength={LIMITS.URL_MAX}
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="Portrait image URL (optional)"
+              className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
+            />
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#E5E2F8] bg-[#1C1A30] hover:bg-[#272342] border border-[#7C3AED]/40 rounded-lg transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#A78BFA]" />
+                {editingIndex !== null ? 'Apply Edit' : 'Add to List'}
+              </button>
+            </div>
+          </form>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#26263A]/80">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
-              className="px-4 py-2 text-sm text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer"
+              disabled={saving}
+              onClick={() => setEditModalOpen(false)}
+              className="px-4 py-2 text-sm text-[#9CA3AF] hover:text-[#F5F5F7] cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
-              type="submit"
+              type="button"
               disabled={saving}
-              className="px-4 py-2 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl cursor-pointer"
+              onClick={() => void handleSaveAllCharacters()}
+              className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
             >
-              {saving ? 'Adding...' : 'Add Character'}
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Save Changes
             </button>
           </div>
-        </form>
+        </div>
       </Modal>
 
       <Modal
@@ -1014,7 +1529,7 @@ export function CharacterGallerySection({
             maxLength={40}
             value={role}
             onChange={(e) => setRole(e.target.value)}
-            placeholder="Role (e.g. Protagonist, Supporting)"
+            placeholder="Role (e.g. Main, Supporting)"
             className="w-full rounded-xl bg-[#0A0A0F] border border-[#26263A] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#8B5CF6] focus:outline-none"
           />
           <input

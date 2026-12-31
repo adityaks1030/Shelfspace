@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
+import { AppShell } from './components/AppShell';
 import { AuthGuard } from './components/AuthGuard';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
@@ -113,6 +114,30 @@ function AnimatedRoutes() {
   );
 }
 
+const FULLSCREEN_ROUTES = new Set(['/', '/login', '/signup']);
+
+function LayoutSwitch() {
+  const location = useLocation();
+  const isFullscreen = FULLSCREEN_ROUTES.has(location.pathname);
+
+  if (isFullscreen) {
+    return (
+      <div className="min-h-screen bg-[#0A0A0F] text-[#F5F5F7] flex flex-col">
+        <Navbar />
+        <main className="flex-1">
+          <AnimatedRoutes />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <AppShell>
+      <AnimatedRoutes />
+    </AppShell>
+  );
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -120,12 +145,7 @@ export default function App() {
         <AuthProvider>
           <ToastProvider>
             <BrowserRouter>
-              <div className="min-h-screen bg-[#0A0A0F] text-[#F5F5F7] flex flex-col">
-                <Navbar />
-                <main className="flex-1">
-                  <AnimatedRoutes />
-                </main>
-              </div>
+              <LayoutSwitch />
             </BrowserRouter>
           </ToastProvider>
         </AuthProvider>

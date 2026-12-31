@@ -64,6 +64,10 @@
           "type": "array",
           "description": "Up to 12 manually linked related title document IDs."
         },
+        "related_titles": {
+          "type": "array",
+          "description": "Up to 12 typed related title entries ({ title_id, title_name, relation }) where relation is sequel, prequel, spin-off, adaptation, same-universe, or other."
+        },
         "characters": {
           "type": "array",
           "description": "Up to 24 optional character gallery entries ({ name, role, description, image_url })."

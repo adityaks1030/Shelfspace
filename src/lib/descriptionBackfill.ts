@@ -5,7 +5,7 @@ import { LIMITS, type TitleRecord } from '../types/readspace';
 
 export const MIN_DESCRIPTION_LENGTH = 200;
 const DESCRIPTION_SEARCH_ENDPOINT = '/api/description-search';
-const REQUEST_TIMEOUT_MS = 18_000;
+const REQUEST_TIMEOUT_MS = 28_000;
 const RETRY_BACKOFFS_MS = [2000, 5000] as const;
 
 export function getDescriptionLength(description: string | null | undefined): number {
@@ -45,7 +45,7 @@ export function cleanSynopsisText(raw: string): string {
     .trim();
 }
 
-export type DescriptionSource = 'mangadex' | 'kitsu';
+export type DescriptionSource = 'mangadex' | 'kitsu' | 'anilist';
 
 export type DescriptionFetchOutcome =
   | { status: 'found'; description: string; matchedTitle: string; source: DescriptionSource }
@@ -209,7 +209,7 @@ export async function fetchDescriptionForTitle(
         (res.status === 429
           ? 'HTTP 429: Rate limit exceeded'
           : res.status === 504
-            ? 'Timeout contacting MangaDex/Kitsu'
+            ? 'Timeout contacting MangaDex/Kitsu/AniList'
             : `HTTP ${res.status}: Server error`);
       lastError = reason;
 
@@ -255,7 +255,12 @@ export async function fetchDescriptionForTitle(
       status: 'found',
       description: cleaned,
       matchedTitle: json.matchedTitle || search,
-      source: json.source === 'kitsu' ? 'kitsu' : 'mangadex',
+      source:
+        json.source === 'anilist'
+          ? 'anilist'
+          : json.source === 'kitsu'
+            ? 'kitsu'
+            : 'mangadex',
     };
   }
 

@@ -75,12 +75,31 @@ service cloud.firestore {
       return val in ['chapter', 'volume', 'anime_episode', 'anime_season', 'hiatus', 'return'];
     }
 
+    function isValidRelatedTitleRelation(val) {
+      return val in ['sequel', 'prequel', 'spin-off', 'adaptation', 'same-universe', 'other'];
+    }
+
+    function isValidRelatedTitleEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['title_id', 'title_name', 'relation'])
+        && entry.keys().hasOnly(['title_id', 'title_name', 'relation'])
+        && isValidId(entry.title_id)
+        && entry.title_name is string && entry.title_name.size() >= 1 && entry.title_name.size() <= 200
+        && isValidRelatedTitleRelation(entry.relation);
+    }
+
+    function isValidRelatedTitlesList(items) {
+      return items is list
+        && items.size() <= 12
+        && (items.size() == 0 || isValidRelatedTitleEntry(items[0]));
+    }
+
     function isValidTitle(data) {
       return data.keys().hasAll(['title', 'title_lower', 'genres', 'created_by', 'created_at'])
         && data.keys().hasOnly([
           'title', 'title_lower', 'author', 'author_lower', 'type', 'status',
           'cover_url', 'description', 'genres', 'tags',
-          'where_to_read', 'related_title_ids', 'characters',
+          'where_to_read', 'related_title_ids', 'related_titles', 'characters',
           'readspace_rating_avg', 'readspace_rating_count',
           'world_rating', 'world_rating_source',
           'adaptationStatus', 'adaptationType', 'adaptationNote',
@@ -100,6 +119,7 @@ service cloud.firestore {
         && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 50))))
         && (!('where_to_read' in data) || (data.where_to_read is list && data.where_to_read.size() <= 10 && (data.where_to_read.size() == 0 || data.where_to_read[0] is map)))
         && (!('related_title_ids' in data) || (data.related_title_ids is list && data.related_title_ids.size() <= 12 && (data.related_title_ids.size() == 0 || isValidId(data.related_title_ids[0]))))
+        && (!('related_titles' in data) || isValidRelatedTitlesList(data.related_titles))
         && (!('characters' in data) || (data.characters is list && data.characters.size() <= 24 && (data.characters.size() == 0 || data.characters[0] is map)))
         && (!('readspace_rating_avg' in data) || data.readspace_rating_avg == null || (data.readspace_rating_avg is number && data.readspace_rating_avg >= 0 && data.readspace_rating_avg <= 10))
         && (!('readspace_rating_count' in data) || data.readspace_rating_count == null || (data.readspace_rating_count is int && data.readspace_rating_count >= 0 && data.readspace_rating_count <= 1000000))
@@ -437,12 +457,17 @@ service cloud.firestore {
         && data.updated_at is timestamp;
     }
 
-    // Owner/mod check verified via Firebase Auth's signed token.
-    // To also pin to a specific Firebase Auth UID, add `&& request.auth.uid == '<OWNER_UID>'`.
+    // Owner/mod check pinned to the owner Firebase Auth UID with verified owner email fallback.
     function isCatalogAdmin() {
-      return isEmailVerified()
-        && ('email' in request.auth.token)
-        && request.auth.token.email.lower() == 'lesgo101010@gmail.com';
+      return isSignedIn()
+        && (
+          request.auth.uid == 'RjSVQRx1QLNERuEzf2AhsSkL4Ri2'
+          || (
+            isEmailVerified()
+            && ('email' in request.auth.token)
+            && request.auth.token.email.lower() == 'lesgo101010@gmail.com'
+          )
+        );
     }
 
     function isValidReadspaceRatingFields(data) {
@@ -489,6 +514,45 @@ service cloud.firestore {
           )
           || (
             isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['where_to_read'])
+            && incoming().where_to_read is list
+            && incoming().where_to_read.size() <= 10
+            && (incoming().where_to_read.size() == 0 || incoming().where_to_read[0] is map)
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description'])
+            && isOptionalString(incoming(), 'description', 3000)
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['characters'])
+            && incoming().characters is list
+            && incoming().characters.size() <= 24
+            && (incoming().characters.size() == 0 || incoming().characters[0] is map)
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['genres'])
+            && incoming().genres is list
+            && incoming().genres.size() <= 15
+            && (incoming().genres.size() == 0 || (incoming().genres[0] is string && incoming().genres[0].size() >= 1 && incoming().genres[0].size() <= 50))
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tags'])
+            && incoming().tags is list
+            && incoming().tags.size() <= 20
+            && (incoming().tags.size() == 0 || (incoming().tags[0] is string && incoming().tags[0].size() >= 1 && incoming().tags[0].size() <= 50))
+          )
+          || (
+            isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['related_title_ids', 'related_titles'])
+            && (!('related_title_ids' in incoming()) || (incoming().related_title_ids is list && incoming().related_title_ids.size() <= 12 && (incoming().related_title_ids.size() == 0 || isValidId(incoming().related_title_ids[0]))))
+            && (!('related_titles' in incoming()) || isValidRelatedTitlesList(incoming().related_titles))
+          )
+          || (
+            isCatalogAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'adaptationStatus', 'adaptationType', 'adaptationNote'
             ])
@@ -509,13 +573,24 @@ service cloud.firestore {
           )
           || (
             isCatalogAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cover_url', 'description', 'world_rating', 'world_rating_source', 'genres'
+            ])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cover_url']) || isOptionalHttpUrl(incoming(), 'cover_url'))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['description']) || isOptionalString(incoming(), 'description', 3000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['world_rating']) || !('world_rating' in incoming()) || incoming().world_rating == null || (incoming().world_rating is number && incoming().world_rating >= 0 && incoming().world_rating <= 10))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['world_rating_source']) || isOptionalString(incoming(), 'world_rating_source', 40))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['genres']) || (('genres' in incoming()) && incoming().genres is list && incoming().genres.size() <= 15 && (incoming().genres.size() == 0 || (incoming().genres[0] is string && incoming().genres[0].size() >= 1 && incoming().genres[0].size() <= 50))))
+          )
+          || (
+            isCatalogAdmin()
             && isValidTitle(incoming())
             && incoming().created_by == existing().created_by
             && incoming().created_at == existing().created_at
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'title_lower', 'author', 'author_lower', 'type',
               'status', 'description', 'cover_url', 'genres', 'tags', 'where_to_read',
-              'related_title_ids', 'characters', 'world_rating', 'world_rating_source',
+              'related_title_ids', 'related_titles', 'characters', 'world_rating', 'world_rating_source',
               'readspace_rating_avg', 'readspace_rating_count',
               'adaptationStatus', 'adaptationType', 'adaptationNote',
               'hiatusReason', 'hiatusStartDate', 'expectedReturnDate', 'delayNote'
@@ -532,12 +607,24 @@ service cloud.firestore {
         && (isCatalogAdmin() || (resource != null && resource.data.submitted_by == request.auth.uid));
       allow list: if isSignedIn()
         && (isCatalogAdmin() || resource.data.submitted_by == request.auth.uid);
-      allow create: if isCatalogAdmin()
+      allow create: if isSignedIn()
         && isValidId(suggestionId)
         && isValidSuggestion(incoming())
         && incoming().submitted_by == request.auth.uid
         && incoming().created_at == request.time
-        && exists(/databases/$(database)/documents/titles/$(incoming().title_id));
+        && exists(/databases/$(database)/documents/titles/$(incoming().title_id))
+        && (
+          isCatalogAdmin()
+          || (
+            isEmailVerified()
+            && incoming().kind == 'where_to_read'
+            && incoming().status == 'pending'
+            && ('url' in incoming())
+            && isValidHttpUrl(incoming().url)
+            && (!('reviewed_by' in incoming()) || incoming().reviewed_by == null)
+            && (!('reviewed_at' in incoming()) || incoming().reviewed_at == null)
+          )
+        );
       allow update: if isCatalogAdmin()
         && isValidId(suggestionId)
         && isValidSuggestion(incoming())
