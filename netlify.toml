@@ -9,3 +9,8 @@
   BUN_VERSION = "1.4.2"
   NODE_VERSION = "20"
   SECRETS_SCAN_OMIT_KEYS = "OWNER_UID,OWNER_EMAIL,APP_URL"
+
+[[headers]]
+  for = "/google*.html"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
