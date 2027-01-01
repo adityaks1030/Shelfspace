@@ -228,7 +228,7 @@ export function PublicProfilePage() {
         </div>
         <h1 className="text-xl font-semibold text-[#F5F5F7]">Reader not found</h1>
         <p className="text-sm text-[#9CA3AF]">
-          We couldn&rsquo;t find a ReadSpace profile matching that username or ID.
+          We couldn&rsquo;t find a Shelfspace profile matching that username or ID.
         </p>
         <div className="pt-2">
           <Link

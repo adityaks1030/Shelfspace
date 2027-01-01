@@ -325,7 +325,7 @@ export function FullBackfillPanel({
     <section className="rounded-2xl glass-surface p-5 sm:p-6 space-y-5">
       <SectionHeader
         title="Full Title + World Rating Backfill"
-        subtitle="Creates missing titles with full metadata and updates only world_rating & world_rating_source on existing titles (never touches ReadSpace ratings)."
+        subtitle="Creates missing titles with full metadata and updates only world_rating & world_rating_source on existing titles (never touches Shelfspace ratings)."
       />
 
       {!isAdmin && (

@@ -871,12 +871,16 @@ export function DiaryPage() {
       {/* Edit Modal */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-diary-title"
         >
-          <div className="w-full max-w-md rounded-2xl bg-[#14141F] border border-[#26263A] p-6 space-y-4 shadow-2xl">
+          <div className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#14141F] border-t border-x sm:border border-[#26263A] px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-2xl">
+            <div
+              aria-hidden="true"
+              className="mx-auto mb-1 h-1 w-10 rounded-full bg-white/15 sm:hidden"
+            />
             <div className="flex items-center justify-between gap-2">
               <h2 id="edit-diary-title" className="text-base font-semibold text-[#F5F5F7] truncate">
                 Edit · {editing.titleName}
@@ -885,7 +889,7 @@ export function DiaryPage() {
                 type="button"
                 onClick={() => setEditing(null)}
                 aria-label="Close edit dialog"
-                className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white cursor-pointer"
+                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1.5 rounded-xl text-[#9CA3AF] hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

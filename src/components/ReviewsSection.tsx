@@ -389,7 +389,7 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
     <section className="space-y-5">
       <SectionHeader
         title="Reviews & Discussion"
-        subtitle="Book-level thoughts only — ReadSpace reviews and external discussion are kept separate"
+        subtitle="Book-level thoughts only — Shelfspace reviews and external discussion are kept separate"
         action={
           tab === 'readspace' ? (
             <button
@@ -437,7 +437,7 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
           }`}
         >
           <MessageSquare className="w-3.5 h-3.5" />
-          ReadSpace Reviews ({reviews.length})
+          Shelfspace Reviews ({reviews.length})
         </button>
         <button
           type="button"
@@ -850,7 +850,7 @@ export function ReviewsSection({ title }: ReviewsSectionProps) {
         <form onSubmit={handleSubmitExternalNote} className="space-y-4">
           <p className="text-xs text-[#9CA3AF] leading-relaxed">
             This realm is for book-level overall or external discussion summaries (e.g.
-            reception, awards, MAL/AniList consensus). Kept separate from ReadSpace user
+            reception, awards, MAL/AniList consensus). Kept separate from Shelfspace user
             reviews.
           </p>
           <input

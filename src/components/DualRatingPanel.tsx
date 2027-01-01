@@ -189,10 +189,10 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
     <div className="rounded-2xl glass-elevated p-5 space-y-5">
       {/* Two strictly separated rating realms */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 border-b border-[#26263A]/80">
-        {/* Realm A: ReadSpace Community Rating */}
+        {/* Realm A: Shelfspace Community Rating */}
         <div className="space-y-1">
           <p className="text-[11px] font-medium uppercase tracking-wider text-[#A78BFA]">
-            ReadSpace Rating
+            Shelfspace Rating
           </p>
           {hasCommunityRating ? (
             <div className="flex items-baseline gap-2.5 tabular-nums">
@@ -245,7 +245,7 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
         </div>
       </div>
 
-      {/* Interactive 1-10 ReadSpace Rating Picker */}
+      {/* Interactive 1-10 Shelfspace Rating Picker */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-medium text-[#D1D5DB]">
@@ -270,7 +270,7 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
 
         {user ? (
           <div
-            className="flex flex-wrap items-center gap-1.5"
+            className="grid grid-cols-5 sm:flex sm:flex-wrap items-center gap-2 sm:gap-1.5"
             onMouseLeave={() => setHoveredScore(null)}
             role="radiogroup"
             aria-label="Rate this title from 1 to 10"
@@ -288,7 +288,7 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
                   aria-label={`Rate ${score} out of 10`}
                   aria-checked={isSelected}
                   role="radio"
-                  className={`h-8 w-8 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer disabled:opacity-50 border ${
+                  className={`h-11 sm:h-9 w-full sm:w-9 rounded-xl sm:rounded-lg text-sm sm:text-xs font-mono font-semibold transition-all cursor-pointer disabled:opacity-50 border ${
                     isSelected
                       ? 'bg-[#7C3AED] border-[#A78BFA] text-white shadow-md shadow-[#7C3AED]/30'
                       : active
@@ -309,7 +309,7 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
             >
               Sign in
             </Link>{' '}
-            to add your 1–10 ReadSpace score.
+            to add your 1–10 Shelfspace score.
           </p>
         )}
         {ratingError && (
@@ -330,7 +330,7 @@ export function DualRatingPanel({ title, onTitleUpdated }: DualRatingPanelProps)
             <p className="text-xs text-[#9CA3AF] leading-relaxed">
               Manually record an external reference rating for{' '}
               <span className="text-[#F5F5F7] font-medium">{title.title}</span>. This is
-              never mixed into the ReadSpace community rating.
+              never mixed into the Shelfspace community rating.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>

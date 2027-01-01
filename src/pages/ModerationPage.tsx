@@ -463,7 +463,7 @@ export function ModerationPage() {
     {
       key: 'all',
       label: 'Backup everything (slow)',
-      filename: 'readspace_backup.json',
+      filename: 'shelfspace_backup.json',
       collections: BACKUP_COLLECTIONS,
     },
   ];
@@ -566,7 +566,7 @@ export function ModerationPage() {
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl glass-surface w-fit">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl glass-surface max-w-full">
           <button
             type="button"
             onClick={() => setTab('queue')}
@@ -1033,7 +1033,7 @@ export function ModerationPage() {
           <section className="space-y-4">
             <SectionHeader
               title="World / External Ratings"
-              subtitle="Manually enter external scores (e.g. MAL, AniList). Kept strictly separate from ReadSpace community ratings."
+              subtitle="Manually enter external scores (e.g. MAL, AniList). Kept strictly separate from Shelfspace community ratings."
             />
 
           <div className="relative max-w-md">
@@ -1129,7 +1129,7 @@ export function ModerationPage() {
                                   : '—'}
                               </span>
                               <span className="tabular-nums text-[#A78BFA]">
-                                ReadSpace:{' '}
+                                Shelfspace:{' '}
                                 {title.readspace_rating_count > 0
                                   ? `${title.readspace_rating_avg.toFixed(1)} (${title.readspace_rating_count})`
                                   : 'No ratings'}
@@ -1213,7 +1213,7 @@ export function ModerationPage() {
                             }))
                           }
                           placeholder="https://..."
-                          className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs text-[#F5F5F7] placeholder:text-[#6B7280] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
+                          className="flex-1 w-full sm:w-auto sm:min-w-[200px] px-2.5 py-1.5 text-xs text-[#F5F5F7] placeholder:text-[#6B7280] bg-[#0A0A0F]/80 border border-[#26263A] focus:border-[#7C3AED] rounded-lg outline-none"
                         />
                         <button
                           type="button"

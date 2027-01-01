@@ -480,7 +480,7 @@ export function TitleDetailPage() {
                     type="button"
                     disabled={favoriteBusy}
                     onClick={() => void handleToggleFavorite()}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 sm:px-3 py-2 sm:py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
                       isFavorite
                         ? 'bg-rose-500/15 border-rose-400/45 text-rose-200 hover:bg-rose-500/25'
                         : 'bg-[#0A0A0F]/65 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[#8B5CF6]/50'
@@ -520,7 +520,7 @@ export function TitleDetailPage() {
                         })
                         .finally(() => setFollowBusy(false));
                     }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 sm:px-3 py-2 sm:py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
                       followingTitle
                         ? 'bg-[var(--accent)]/15 border-[var(--accent)]/60 text-[var(--accent-soft)]'
                         : 'bg-[#0A0A0F]/65 border-[#26263A] text-[#9CA3AF] hover:text-[#F5F5F7] hover:border-[var(--accent)]/50'
@@ -765,7 +765,7 @@ export function TitleDetailPage() {
                       type="button"
                       disabled={busy}
                       onClick={() => setAddMenuOpen((prev) => !prev)}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer shadow-lg shadow-[#7C3AED]/25"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium text-white bg-[#7C3AED] hover:bg-[#8B5CF6] disabled:opacity-60 rounded-xl transition-colors cursor-pointer shadow-lg shadow-[#7C3AED]/25"
                     >
                       <Plus className="w-4 h-4" />
                       Add to Library

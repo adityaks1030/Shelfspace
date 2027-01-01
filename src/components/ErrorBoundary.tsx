@@ -21,7 +21,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
         <div className="min-h-screen bg-[#0A0A0F] text-[#F5F5F7] flex flex-col items-center justify-center px-6 text-center">
           <h1 className="text-2xl font-semibold mb-2">Something went wrong</h1>
           <p className="text-sm text-[#9CA3AF] mb-6 max-w-md">
-            ReadSpace ran into an unexpected issue. Reload the page to continue.
+            Shelfspace ran into an unexpected issue. Reload the page to continue.
           </p>
           <button
             type="button"

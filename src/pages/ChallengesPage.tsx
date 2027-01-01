@@ -130,7 +130,7 @@ export function ChallengesPage() {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex items-center gap-6 border-b border-[#26263A]">
+      <div className="flex items-center gap-6 border-b border-[#26263A] overflow-x-auto no-scrollbar">
         {(
           [
             { key: 'all', label: 'All Challenges' },
@@ -144,7 +144,7 @@ export function ChallengesPage() {
               key={tab.key}
               type="button"
               onClick={() => setFilter(tab.key)}
-              className={`relative pb-3 text-sm font-medium transition-colors cursor-pointer ${
+              className={`relative pb-3 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 active ? 'text-[#F5F5F7]' : 'text-[#9CA3AF] hover:text-[#F5F5F7]'
               }`}
             >

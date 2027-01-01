@@ -195,7 +195,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close navigation drawer"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#D1D5DB] hover:text-white cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#D1D5DB] hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -255,7 +255,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                       className={`group relative flex items-center rounded-2xl text-[13px] font-medium transition-colors ${
                         isIconOnly
                           ? 'justify-center h-11 w-11 mx-auto'
-                          : 'gap-3 px-3.5 py-2.5'
+                          : isMobileDrawer
+                            ? 'gap-3 px-3.5 min-h-[44px] py-2.5'
+                            : 'gap-3 px-3.5 py-2.5'
                       } ${
                         active ? 'text-white' : 'text-[#A6AAB8] hover:text-[#F5F5F7]'
                       }`}
@@ -301,7 +303,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Bottom Account Section */}
         <div
           className={`shrink-0 border-t border-white/[0.07] ${
-            isIconOnly ? 'p-2.5 space-y-2' : 'p-3.5 space-y-2.5'
+            isIconOnly
+              ? 'p-2.5 space-y-2'
+              : isMobileDrawer
+                ? 'px-3.5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] space-y-2.5'
+                : 'p-3.5 space-y-2.5'
           }`}
         >
           {user ? (
@@ -333,7 +339,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 title={isIconOnly ? 'Log Out' : undefined}
                 aria-label="Log Out"
                 className={`inline-flex items-center justify-center rounded-2xl text-xs font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 transition-colors cursor-pointer ${
-                  isIconOnly ? 'w-11 h-10 mx-auto flex' : 'w-full gap-2 px-3.5 py-2'
+                  isIconOnly
+                    ? 'w-11 h-10 mx-auto flex'
+                    : isMobileDrawer
+                      ? 'w-full min-h-[44px] gap-2 px-3.5 py-2.5'
+                      : 'w-full gap-2 px-3.5 py-2'
                 }`}
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" />
@@ -365,10 +375,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="absolute bottom-[-12%] left-[42%] h-[360px] w-[540px] rounded-full bg-[#312E81]/18 blur-[140px]" />
       </div>
 
-      {/* Desktop Floating Glass Sidebar */}
+      {/* Desktop & Tablet Floating Glass Sidebar (>= 768px) */}
       <aside
-        className={`relative z-30 hidden lg:flex flex-col sticky top-4 h-[calc(100vh-2rem)] ml-4 my-4 shrink-0 rounded-3xl bg-[#100F1C]/82 backdrop-blur-2xl border border-white/[0.09] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.08)] transition-[width] duration-250 ease-out ${
-          collapsed ? 'w-[78px]' : 'w-[248px]'
+        className={`relative z-30 hidden md:flex flex-col sticky top-4 h-[calc(100vh-2rem)] ml-3 lg:ml-4 my-4 shrink-0 rounded-3xl bg-[#100F1C]/82 backdrop-blur-2xl border border-white/[0.09] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.08)] transition-[width] duration-250 ease-out ${
+          collapsed ? 'w-[78px]' : 'w-[224px] lg:w-[248px]'
         }`}
       >
         {renderSidebarContent(false)}
@@ -377,27 +387,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main Column */}
       <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Top Utility Bar */}
-        <header className="sticky top-3 z-30 mx-3 sm:mx-5 lg:mx-6 mt-3 rounded-2xl bg-[#100F1C]/82 backdrop-blur-xl border border-white/[0.09] shadow-[0_14px_38px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <div className="flex h-14 items-center justify-between gap-3 px-3 sm:px-4">
-            {/* Left: Mobile Drawer Trigger + Brand + Quick Search */}
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Open navigation menu"
-                className="lg:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#E5E7EB] cursor-pointer"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-
+        <header className="sticky top-2.5 md:top-3 z-30 mx-3 md:mx-4 lg:mx-6 mt-2.5 md:mt-3 rounded-2xl bg-[#100F1C]/85 backdrop-blur-xl border border-white/[0.09] shadow-[0_14px_38px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="flex h-14 items-center justify-between gap-2 md:gap-3 px-2.5 sm:px-4">
+            {/* Left: Mobile Brand Wordmark | Desktop Quick Search */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <Link
                 to="/"
-                className="lg:hidden inline-flex items-center gap-2 shrink-0"
+                className="md:hidden inline-flex items-center gap-2 min-h-[44px] pr-1 shrink-0"
               >
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#7C3AED] to-[#D97706] border border-[#FDE68A]/30">
-                  <Sparkles className="w-3.5 h-3.5 text-white" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#7C3AED] via-[#8B5CF6] to-[#D97706] border border-[#FDE68A]/35 shadow-[0_4px_14px_-4px_rgba(124,58,237,0.8)]">
+                  <Sparkles className="w-4 h-4 text-white" />
                 </span>
-                <span className="hidden sm:inline text-sm font-bold tracking-tight bg-gradient-to-r from-[#F5F5F7] via-[#DDD6FE] to-[#FDE68A] bg-clip-text text-transparent">
+                <span className="text-[15px] font-bold tracking-tight bg-gradient-to-r from-[#F5F5F7] via-[#DDD6FE] to-[#FDE68A] bg-clip-text text-transparent">
                   Shelfspace
                 </span>
               </Link>
@@ -405,27 +406,36 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={handleSearchJump}
-                className="flex-1 max-w-md flex items-center gap-2.5 rounded-full bg-[#0A0A12]/75 hover:bg-[#131222] border border-white/[0.08] hover:border-[#8B5CF6]/45 px-3.5 py-2 text-xs text-[#9CA3AF] hover:text-[#E5E7EB] transition-colors cursor-pointer min-w-0"
+                className="hidden md:flex flex-1 max-w-md items-center gap-2.5 rounded-full bg-[#0A0A12]/75 hover:bg-[#131222] border border-white/[0.08] hover:border-[#8B5CF6]/45 px-3.5 py-2 text-xs text-[#9CA3AF] hover:text-[#E5E7EB] transition-colors cursor-pointer min-w-0"
               >
                 <Search className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
                 <span className="truncate">Search titles, authors, genres...</span>
               </button>
             </div>
 
-            {/* Right: Contextual Actions + Notifications + Profile Chip */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right: Mobile Icon Actions + Desktop Contextual Actions + Notifications + Profile Chip */}
+            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleSearchJump}
+                aria-label="Search titles"
+                className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#E5E7EB] cursor-pointer"
+              >
+                <Search className="w-4 h-4 text-[#A78BFA]" />
+              </button>
+
               {isAdmin && location.pathname === '/browse' && (
                 <>
                   <Link
                     to="/import"
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] transition-colors whitespace-nowrap"
+                    className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] transition-colors whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-[#A78BFA]" />
                     <span>Import</span>
                   </Link>
                   <Link
                     to="/moderation"
-                    className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-[#7C3AED]/18 hover:bg-[#7C3AED]/30 border border-[#8B5CF6]/40 px-3 py-1.5 text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap"
+                    className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-[#7C3AED]/18 hover:bg-[#7C3AED]/30 border border-[#8B5CF6]/40 px-3 py-1.5 text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Mod</span>
@@ -436,7 +446,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {isAdmin && (location.pathname === '/moderation' || location.pathname === '/mod') && (
                 <Link
                   to="/import"
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] transition-colors whitespace-nowrap"
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] transition-colors whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#A78BFA]" />
                   <span>Import CSV</span>
@@ -448,7 +458,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <NotificationBell />
                   <Link
                     to="/profile"
-                    className="hidden sm:inline-flex items-center gap-2 rounded-full bg-[#161426]/85 hover:bg-[#1E1A33] border border-white/[0.09] hover:border-[#8B5CF6]/45 pl-1 pr-3 py-1 transition-colors"
+                    className="hidden md:inline-flex items-center gap-2 rounded-full bg-[#161426]/85 hover:bg-[#1E1A33] border border-white/[0.09] hover:border-[#8B5CF6]/45 pl-1 pr-3 py-1 transition-colors"
                   >
                     <UserAvatar name={displayName} avatarUrl={avatarUrl} size="sm" />
                     <span className="text-xs font-medium text-[#F5F5F7] max-w-[110px] truncate">
@@ -458,21 +468,103 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </>
               ) : (
                 <Link
-                  to="/signup"
-                  className="inline-flex items-center px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-[#D97706] hover:brightness-110 transition-all whitespace-nowrap"
+                  to="/login"
+                  className="hidden md:inline-flex items-center px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-[#D97706] hover:brightness-110 transition-all whitespace-nowrap"
                 >
-                  Start Your Shelf
+                  Sign In
                 </Link>
               )}
+
+              {/* Mobile Avatar / Menu button opens slide-over drawer */}
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open navigation menu"
+                className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#E5E7EB] cursor-pointer overflow-hidden"
+              >
+                {user ? (
+                  <UserAvatar name={displayName} avatarUrl={avatarUrl} size="sm" />
+                ) : (
+                  <Menu className="w-4 h-4" />
+                )}
+              </button>
             </div>
           </div>
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 px-0 sm:px-2 lg:px-3 pt-2">
+        <main className="flex-1 min-w-0 px-0 sm:px-1 md:px-2 lg:px-3 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-0">
           {children}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (< 768px) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-[#0D0C17]/92 backdrop-blur-2xl border-t border-white/[0.1] pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_36px_-12px_rgba(0,0,0,0.85)]"
+      >
+        <div className="grid grid-cols-5 items-stretch px-1.5 pt-1.5 pb-1">
+          {(
+            [
+              { to: '/browse', label: 'Browse', icon: Compass },
+              { to: '/library', label: 'Library', icon: BookOpen },
+              { to: '/activity', label: 'Activity', icon: Activity },
+              { to: '/profile', label: 'Profile', icon: User },
+            ] as const
+          ).map(({ to, label, icon: Icon }) => {
+            const active = isActivePath(to);
+            return (
+              <Link
+                key={to}
+                to={to}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-2xl px-1 transition-colors ${
+                  active ? 'text-white' : 'text-[#8F94A8]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="mobile-bottom-active-pill"
+                    aria-hidden="true"
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 420, damping: 34 }
+                    }
+                    className="absolute inset-x-1 inset-y-0.5 rounded-2xl bg-gradient-to-b from-[#7C3AED]/38 to-[#8B5CF6]/20 border border-[#A78BFA]/45"
+                  />
+                )}
+                <Icon
+                  className={`relative z-10 w-[19px] h-[19px] ${
+                    active ? 'text-[#FDE68A]' : ''
+                  }`}
+                />
+                <span className="relative z-10 text-[10px] font-medium leading-tight">
+                  {label}
+                </span>
+              </Link>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open full navigation menu"
+            aria-expanded={drawerOpen}
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-2xl px-1 transition-colors cursor-pointer ${
+              drawerOpen ||
+              ['/challenges', '/adaptations', '/calendar', '/diary', '/stats', '/import', '/moderation', '/mod'].some(
+                (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
+              )
+                ? 'text-[#E9D5FF]'
+                : 'text-[#8F94A8]'
+            }`}
+          >
+            <Menu className="w-[19px] h-[19px]" />
+            <span className="text-[10px] font-medium leading-tight">More</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Mobile Slide-Over Drawer */}
       <AnimatePresence>
@@ -484,13 +576,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               exit={{ opacity: 0 }}
               transition={{ duration: reducedMotion ? 0 : 0.2 }}
               onClick={() => setDrawerOpen(false)}
-              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm lg:hidden"
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm md:hidden"
               aria-hidden="true"
             />
             <motion.aside
-              initial={reducedMotion ? { opacity: 0 } : { x: '-100%' }}
+              initial={reducedMotion ? { opacity: 0 } : { x: '100%' }}
               animate={reducedMotion ? { opacity: 1 } : { x: 0 }}
-              exit={reducedMotion ? { opacity: 0 } : { x: '-100%' }}
+              exit={reducedMotion ? { opacity: 0 } : { x: '100%' }}
               transition={
                 reducedMotion
                   ? { duration: 0.1 }
@@ -499,7 +591,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               role="dialog"
               aria-modal="true"
               aria-label="Navigation menu"
-              className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] rounded-r-3xl bg-[#0F0E1B]/95 backdrop-blur-2xl border-r border-white/[0.1] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.92)] lg:hidden"
+              className="fixed inset-y-0 right-0 z-50 w-[290px] max-w-[86vw] rounded-l-3xl bg-[#0F0E1B]/95 backdrop-blur-2xl border-l border-white/[0.1] shadow-[-24px_0_60px_-10px_rgba(0,0,0,0.92)] md:hidden"
             >
               {renderSidebarContent(true)}
             </motion.aside>

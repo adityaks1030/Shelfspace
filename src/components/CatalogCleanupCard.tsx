@@ -350,7 +350,7 @@ export function CatalogCleanupCard({ onDone }: { onDone?: () => void }) {
     <section className="rounded-2xl glass-surface p-5 sm:p-6 space-y-4">
       <SectionHeader
         title="One-Time Corrupt Title & Duplicate Cleanup"
-        subtitle="Fixes the 9 comma-truncated/malformed titles and removes the 25 alternate-name duplicates (keeps canonical English entries and preserves existing World & ReadSpace ratings)."
+        subtitle="Fixes the 9 comma-truncated/malformed titles and removes the 25 alternate-name duplicates (keeps canonical English entries and preserves existing World & Shelfspace ratings)."
         action={
           <button
             type="button"

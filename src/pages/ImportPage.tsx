@@ -390,7 +390,7 @@ export function ImportPage() {
       </div>
 
       {/* Primary Page Tabs: Import New vs Backfill Existing vs Full + World Rating */}
-      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl glass-surface w-fit mb-6">
+      <div className="flex items-center gap-1 p-1 rounded-xl glass-surface w-fit max-w-full overflow-x-auto no-scrollbar mb-6">
         <button
           type="button"
           onClick={() => setSearchParams({}, { replace: true })}

@@ -252,7 +252,7 @@ export function ActivityPage() {
             Activity Feed
           </h1>
           <p className="text-sm text-[#9CA3AF]">
-            Recent ratings, reviews, and reading updates across ReadSpace.
+            Recent ratings, reviews, and reading updates across Shelfspace.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -473,7 +473,7 @@ export function ActivityPage() {
             </div>
           ) : readers.length === 0 ? (
             <p className="text-xs text-[#9CA3AF] py-4 leading-relaxed">
-              No other public profiles yet. As more readers join ReadSpace, they&rsquo;ll
+              No other public profiles yet. As more readers join Shelfspace, they&rsquo;ll
               appear here.
             </p>
           ) : (

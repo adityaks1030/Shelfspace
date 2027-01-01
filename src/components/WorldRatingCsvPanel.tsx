@@ -236,7 +236,7 @@ export function WorldRatingCsvPanel({
     <section className="rounded-2xl glass-surface p-5 sm:p-6 space-y-4">
       <SectionHeader
         title="Bulk Import World Ratings (CSV)"
-        subtitle="Paste or upload title,world_rating,world_rating_source. Updates only World ratings — never touches ReadSpace community scores."
+        subtitle="Paste or upload title,world_rating,world_rating_source. Updates only World ratings — never touches Shelfspace community scores."
       />
 
       <textarea

@@ -83,7 +83,7 @@ export function AuthPage({ mode }: AuthPageProps) {
       <div className="relative z-10 w-full max-w-md rounded-2xl bg-[#14141F] border border-[#26263A] p-7 sm:p-8 shadow-2xl shadow-black/50">
         <div className="mb-7">
           <h1 className="text-2xl font-semibold tracking-tight text-[#F5F5F7]">
-            {isSignup ? 'Create your account' : 'Sign in to ReadSpace'}
+            {isSignup ? 'Create your account' : 'Sign in to Shelfspace'}
           </h1>
           <p className="text-sm text-[#9CA3AF] mt-1.5">
             {isSignup

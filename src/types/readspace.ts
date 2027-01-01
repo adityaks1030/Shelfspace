@@ -683,7 +683,7 @@ export const STANDARD_BADGES: BadgeRecord[] = [
   {
     id: 'first_chapter',
     name: 'First Chapter',
-    description: 'Added your first title to ReadSpace.',
+    description: 'Added your first title to Shelfspace.',
     icon: 'BookOpen',
     condition: 'Add 1 title to library',
     category: 'Reading & Library',

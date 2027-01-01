@@ -210,7 +210,7 @@ export function StatsPage() {
     const possessive = name === 'My' ? 'My' : `${name}'s`;
     const topGenreName = stats.topGenres[0]?.label;
     return [
-      `📚 ${possessive} ${summaryYear} ReadSpace Summary`,
+      `📚 ${possessive} ${summaryYear} Shelfspace Summary`,
       `✅ ${stats.yearCompleted} titles completed`,
       `📖 ${stats.yearChapters.toLocaleString()} chapters logged`,
       `🔥 ${streakStats.currentStreak}-day current streak (best: ${streakStats.longestStreak}d)`,

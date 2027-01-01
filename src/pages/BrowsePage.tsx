@@ -1013,11 +1013,11 @@ export function BrowsePage() {
           </motion.div>
         </div>
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 pb-7 sm:pb-8 space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5">
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-6 sm:pb-8 space-y-5 sm:space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 sm:gap-5">
             <div className="space-y-2.5 min-w-0">
               {/* Animated Trending pill in hero corner */}
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <motion.span
                   initial={reducedMotion ? false : { opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1034,7 +1034,7 @@ export function BrowsePage() {
                 )}
               </div>
 
-              <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-bold tracking-tight leading-[1.05]">
+              <h1 className="text-3xl sm:text-5xl lg:text-[54px] font-bold tracking-tight leading-[1.05]">
                 <span className="bg-gradient-to-r from-[#FFFFFF] via-[#DDD6FE] to-[#A78BFA] bg-clip-text text-transparent">
                   Discover
                 </span>
@@ -1049,14 +1049,14 @@ export function BrowsePage() {
                 <button
                   type="button"
                   onClick={() => setDedupeModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#C4C7D4] hover:text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-[#C4C7D4] hover:text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Remove Duplicates
                 </button>
                 <Link
                   to="/import"
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] glass-surface hover:border-[#8B5CF6]/55 rounded-xl transition-colors whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#A78BFA]" />
                   Import CSV
@@ -1064,7 +1064,7 @@ export function BrowsePage() {
                 <button
                   type="button"
                   onClick={() => setManualModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-lg shadow-[#7C3AED]/30"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#8B5CF6] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-lg shadow-[#7C3AED]/30"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Title
@@ -1177,7 +1177,7 @@ export function BrowsePage() {
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((prev) => !prev)}
-              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
+              className={`md:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium rounded-xl border transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
                 mobileFiltersOpen || activeFilterCount > 0
                   ? 'bg-[#7C3AED]/25 border-[#8B5CF6]/65 text-[#F3E8FF]'
                   : 'bg-[#0A0A0F]/80 border-[#2C2B42] text-[#9CA3AF]'
@@ -1478,7 +1478,7 @@ export function BrowsePage() {
                                 ? 'Popular Manhwa'
                                 : 'Popular Novel'
                       }
-                      subtitle="Sorted by world rating, then ReadSpace rating count, average, and library adds"
+                      subtitle="Sorted by world rating, then Shelfspace rating count, average, and library adds"
                       icon={<Trophy className="w-4 h-4" />}
                       iconBgClass="bg-amber-500/15 border-amber-400/35 text-amber-300"
                       accentGradient="from-sky-400 via-indigo-500 to-transparent"
@@ -1547,8 +1547,8 @@ export function BrowsePage() {
         {/* Main Catalog Grid */}
         <div ref={catalogRef} className="scroll-mt-48 md:scroll-mt-56 space-y-5">
           {loading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
-              {Array.from({ length: 10 }).map((_, idx) => (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5 sm:gap-4 lg:gap-5">
+              {Array.from({ length: 12 }).map((_, idx) => (
                 <SkeletonCard key={idx} />
               ))}
             </div>
@@ -1594,7 +1594,7 @@ export function BrowsePage() {
                 title={isAdmin ? 'No titles yet — import a CSV or add one manually' : 'No titles in the catalog yet'}
                 description={
                   isAdmin
-                    ? 'ReadSpace never auto-populates titles from external sites. Bring your own list via CSV or create your first entry.'
+                    ? 'Shelfspace never auto-populates titles from external sites. Bring your own list via CSV or create your first entry.'
                     : 'Check back soon once the catalog owner publishes titles.'
                 }
                 actions={
@@ -1631,7 +1631,7 @@ export function BrowsePage() {
                 }
               />
 
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5 sm:gap-4 lg:gap-5">
                 {displayedTitles.map((item, idx) => (
                   <motion.div
                     key={item.id}

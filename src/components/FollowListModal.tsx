@@ -86,7 +86,7 @@ export function FollowListModal({
                     {person.username}
                   </p>
                   <p className="text-xs text-[#9CA3AF] truncate">
-                    {person.bio || 'ReadSpace reader'}
+                    {person.bio || 'Shelfspace reader'}
                   </p>
                 </div>
               </Link>
